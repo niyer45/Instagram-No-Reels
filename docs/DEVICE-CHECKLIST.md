@@ -309,3 +309,16 @@ Items from the 2026-12-15 fix round (0.6.0, build 16). Debug captures named here
 
 - [ ] A JavaScript alert or confirm on a page behind the Content filters sheet does not crash.
 - [ ] The header hairline on pushed pages appears only after scrolling.
+
+### Validator follow-ups (2026-12-15)
+
+Plausible risks found in review that only a device can settle.
+
+- [ ] Profile grids with Reels (most profiles): the reflowed grid is three full-width columns of 3:4 tiles with 1 px gaps, no tiny or stretched tiles, and the Posts/Tagged strip and "load more" below it span the full width (NativeSkin.css switches such grids to a CSS grid with `display: contents` rows).
+- [ ] The left-edge swipe still goes back every time, also when it starts on a carousel or the highlights row of a pushed page and on a thread with the keyboard up. (53e5669 removed the rule that made the web view's pans wait for the edge swipe; if the edge swipe is unreliable, restore `gestureRecognizer === interactivePopGestureRecognizer` in `shouldBeRequiredToFailBy`.)
+- [ ] Horizontal gestures that Instagram drives in script on pushed pages (a post carousel if it is not a scroll view, a swipe on a DM message, any slider) are not taken over by the full-width back swipe.
+- [ ] Home's header (wordmark and heart) never disappears while no dialog is visible, including right after launch and after closing the share sheet. Bridge.js reports any new `[role="dialog"]`, even a hidden one, and the poll keeps the header hidden while any `[role="dialog"]` is in the document.
+- [ ] No page shows dark text on the black background (the palette block paints `html`/`body` black whenever the system scheme is dark, even if Instagram itself renders its light theme).
+- [ ] Long-pressing a message in a thread still opens Instagram's own message actions (react, reply, unsend) and does not only start a text selection.
+- [ ] Tabs never reset to their roots on their own while signed in (every signed-out signal now rebuilds tabs that have pushed pages).
+- [ ] Known, not new: "Forgot password?" from Change password is a login-kind page, so its `ready` still marks the session signed out and clears the message-notification baseline (the item under "Sign-in and session" expects otherwise). Note whether Back to Settings then behaves normally.
