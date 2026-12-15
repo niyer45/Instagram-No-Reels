@@ -159,12 +159,24 @@ function schedule(){
 }
 // Cards and JSON scripts touched by a mutation; their cached facts (and script text) are re-read on the next scan.
 let factsCache=new WeakMap();const dirtyCards=new WeakSet(),dirtyScripts=new WeakSet();
+// A mutation that adds post content (an article or a post link: a new batch, a virtualised card mounted again) is scanned
+// before the next paint, as before the throttle: an unclassified card has no hiding default, so an ad, suggestion or Reel
+// would otherwise show until the throttled scan. Other mutations stay throttled.
+const POST_CONTENT='article,a[href*="/p/"]';
+function addsPostContent(m){
+ const added=m&&m.addedNodes;if(!added||!added.length)return false;
+ for(const n of Array.from(added))if(n&&n.nodeType===1&&(n.matches?.(POST_CONTENT)||n.querySelector?.(POST_CONTENT)))return true;
+ return false;
+}
+function scanBeforePaint(){scanGeneration++;queued=true;queueMicrotask(()=>{if(queued)scan();});}
 function mutated(list){
  if(!Array.isArray(list)){fullPending=true;schedule();return;}
- for(const m of list){const t=m&&m.target;const el=t&&(t.nodeType===1?t:t.parentElement);if(!el)continue;
+ let urgent=false;
+ for(const m of list){if(!urgent&&addsPostContent(m))urgent=true;
+  const t=m&&m.target;const el=t&&(t.nodeType===1?t:t.parentElement);if(!el)continue;
   if(el.tagName==='SCRIPT')dirtyScripts.add(el);
   const card=el.closest?.('[data-following-approved]');if(card)dirtyCards.add(card);}
- schedule();
+ if(urgent)scanBeforePaint();else schedule();
 }
 function cardFacts(card,wide,full){
  const hit=factsCache.get(card);if(hit&&hit.wide===wide&&!full&&!dirtyCards.has(card))return hit.f;

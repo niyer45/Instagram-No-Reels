@@ -618,6 +618,17 @@ test('D2: mutation bursts collapse into one scan at least 150 ms after the last;
  f.advance(200);f.runTimers();await Promise.resolve();assert.equal(scans,1);
  for(let i=0;i<50;i++)f.events.input({});f.advance(1000);f.runTimers();await Promise.resolve();assert.equal(scans,1);// keystrokes on the feed never scan
 });
+test('a mutation that adds post content is scanned before the next paint, even within the throttle window',async()=>{
+ const a=post();const f=fixture({search:FOLLOWING,articles:[a]});let scans=0;const original=f.document.querySelectorAll;f.document.querySelectorAll=s=>{if(s==='[role="menu"]')scans++;return original(s);};
+ const card={nodeType:1,matches:s=>s.includes('article'),querySelector:()=>null};
+ const link={nodeType:1,matches:()=>false,querySelector:s=>s.includes('/p/')?{}:null};
+ const text={nodeType:3};
+ f.notify([{target:{nodeType:1,tagName:'DIV',closest:()=>null},addedNodes:[text,card]}]);await Promise.resolve();
+ assert.equal(scans,1);assert.equal(f.timers.length,0);// no 150 ms wait: classified in the same microtask checkpoint
+ f.notify([{target:{nodeType:1,tagName:'DIV',closest:()=>null},addedNodes:[{nodeType:1,matches:()=>false,querySelector:()=>null}]}]);
+ f.notify([{target:{nodeType:1,tagName:'DIV',closest:()=>null},addedNodes:[link]}]);await Promise.resolve();
+ assert.equal(scans,2);f.runTimers();await Promise.resolve();assert.equal(scans,2);// the throttled run queued before it is cancelled
+});
 test('D2: a card is re-read only after a mutation inside it (or a full scan); JSON scripts only when touched',async()=>{
  const a=post();let reads=0;const q=a.querySelector;a.querySelector=function(s){if(s==='header')reads++;return q.call(this,s);};
  const script={textContent:JSON.stringify({code:'ABC',user:{username:'alice',is_following:false}}),tagName:'SCRIPT',nodeType:1,closest:()=>null};
