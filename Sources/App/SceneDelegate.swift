@@ -1,14 +1,17 @@
 import UIKit
 
 /// Creates the window and the tab shell around the AppEnvironment that AppDelegate created
-/// (and used to pre-warm Home), and keeps the startup splash up until Home reports it is ready
-/// (or 10 s pass), then cross-fades into Home. Returning to the foreground after
-/// `AppEnvironment.foregroundRefreshInterval` refreshes Home; shorter returns change nothing.
+/// (and used to pre-warm Home), and keeps the startup splash up until the visible tab reports it
+/// is ready (or `splashTimeout` passes; Home's skeleton takes over then), then cross-fades into it.
+/// Returning to the foreground after `AppEnvironment.foregroundRefreshInterval` refreshes Home;
+/// shorter returns change nothing.
 final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
     private var environment: AppEnvironment?
     private weak var root: RootTabBarController?
     private var backgroundedAt: Date?
+    /// The longest the splash stays up; the skeleton, which already draws the stories row, follows it.
+    private static let splashTimeout: TimeInterval = 3
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         guard let scene = scene as? UIWindowScene else { return }
@@ -37,7 +40,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         let root = RootTabBarController(environment: environment)
         window.rootViewController = root
         window.makeKeyAndVisible()
-        // The splash waits only for Home (its feed and tray, or the login page) to be ready.
+        // The splash waits for the visible tab root (Home's feed and tray, or the login page) to be ready
+        // (RootTabBarController.launchReady); switching away from Home ends it too.
         let splash = SplashView(frame: window.bounds)
         splash.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         window.addSubview(splash)
@@ -47,7 +51,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             #endif
             splash?.dismiss()
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak splash] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.splashTimeout) { [weak splash] in
             #if DEBUG
             if splash?.superview != nil { Diagnostics.launchMark("splash-timeout") }
             #endif
@@ -70,7 +74,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         MainActor.assumeIsolated { returnedToForeground() }
     }
 
-    /// After a long absence Home reloads (when it is next on screen), like the native app.
+    /// After a long absence Home refreshes like the native app: the spinner over the old feed when Home
+    /// is on screen, otherwise a reload the next time it appears.
     @MainActor
     private func returnedToForeground() {
         guard let since = backgroundedAt, let environment else { return }
@@ -82,7 +87,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         #if DEBUG
         Diagnostics.record("foreground-refresh", ["seconds": Int(Date().timeIntervalSince(since))])
         #endif
-        root?.homePage?.reloadWhenNextVisible()
+        root?.refreshHomeAfterAbsence()
     }
 
     #if DEBUG

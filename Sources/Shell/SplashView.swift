@@ -2,6 +2,7 @@ import UIKit
 
 /// Startup-only splash (the shipped logo and branding) shown over the shell until Home is
 /// ready, then cross-faded away. Never shown again during navigation.
+/// Resources/LaunchScreen.storyboard draws the same layout, so the hand-off is invisible: change both together.
 final class SplashView: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)

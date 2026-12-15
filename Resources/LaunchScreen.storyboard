@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Laid out exactly like Sources/Shell/SplashView.swift (logo 100 pt centred, branding 76×38 pt
+     24 pt above the bottom safe area, pure black) so the splash takes over without a visible change. -->
+<document type="com.apple.InterfaceBuilder3.CocoaTouch.Storyboard.XIB" version="3.0" toolsVersion="23504" targetRuntime="iOS.CocoaTouch" propertyAccessControl="none" useAutolayout="YES" launchScreen="YES" useTraitCollections="YES" useSafeAreas="YES" colorMatched="YES" initialViewController="LSC-vc-001">
+    <device id="retina6_12" orientation="portrait" appearance="dark"/>
+    <dependencies>
+        <plugIn identifier="com.apple.InterfaceBuilder.IBCocoaTouchPlugin" version="23506"/>
+        <capability name="Safe area layout guides" minToolsVersion="9.0"/>
+        <capability name="documents saved in the Xcode 8 format" minToolsVersion="8.0"/>
+    </dependencies>
+    <scenes>
+        <scene sceneID="LSC-scn-001">
+            <objects>
+                <viewController id="LSC-vc-001" sceneMemberID="viewController">
+                    <view key="view" contentMode="scaleToFill" id="LSC-view-01">
+                        <rect key="frame" x="0.0" y="0.0" width="393" height="852"/>
+                        <autoresizingMask key="autoresizingMask" widthSizable="YES" heightSizable="YES"/>
+                        <subviews>
+                            <imageView clipsSubviews="YES" userInteractionEnabled="NO" contentMode="scaleAspectFit" horizontalHuggingPriority="251" verticalHuggingPriority="251" image="InstagramLaunchLogo" translatesAutoresizingMaskIntoConstraints="NO" id="LSC-logo-01">
+                                <rect key="frame" x="146.66666666666666" y="376" width="100" height="100"/>
+                                <constraints>
+                                    <constraint firstAttribute="width" constant="100" id="LSC-c-logow"/>
+                                    <constraint firstAttribute="height" constant="100" id="LSC-c-logoh"/>
+                                </constraints>
+                            </imageView>
+                            <imageView clipsSubviews="YES" userInteractionEnabled="NO" contentMode="scaleAspectFit" horizontalHuggingPriority="251" verticalHuggingPriority="251" image="InstagramLaunchBranding" translatesAutoresizingMaskIntoConstraints="NO" id="LSC-brand-01">
+                                <rect key="frame" x="158.66666666666666" y="756" width="76" height="38"/>
+                                <constraints>
+                                    <constraint firstAttribute="width" constant="76" id="LSC-c-brandw"/>
+                                    <constraint firstAttribute="height" constant="38" id="LSC-c-brandh"/>
+                                </constraints>
+                            </imageView>
+                        </subviews>
+                        <viewLayoutGuide key="safeArea" id="LSC-safe-001"/>
+                        <color key="backgroundColor" red="0.0" green="0.0" blue="0.0" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
+                        <constraints>
+                            <constraint firstItem="LSC-logo-01" firstAttribute="centerX" secondItem="LSC-view-01" secondAttribute="centerX" id="LSC-c-logox"/>
+                            <constraint firstItem="LSC-logo-01" firstAttribute="centerY" secondItem="LSC-view-01" secondAttribute="centerY" id="LSC-c-logoy"/>
+                            <constraint firstItem="LSC-brand-01" firstAttribute="centerX" secondItem="LSC-view-01" secondAttribute="centerX" id="LSC-c-brandx"/>
+                            <constraint firstItem="LSC-safe-001" firstAttribute="bottom" secondItem="LSC-brand-01" secondAttribute="bottom" constant="24" id="LSC-c-brandb"/>
+                        </constraints>
+                    </view>
+                </viewController>
+                <placeholder placeholderIdentifier="IBFirstResponder" id="LSC-fr-0001" userLabel="First Responder" sceneMemberID="firstResponder"/>
+            </objects>
+            <point key="canvasLocation" x="0.0" y="0.0"/>
+        </scene>
+    </scenes>
+    <resources>
+        <image name="InstagramLaunchBranding" width="76" height="38"/>
+        <image name="InstagramLaunchLogo" width="100" height="100"/>
+    </resources>
+</document>

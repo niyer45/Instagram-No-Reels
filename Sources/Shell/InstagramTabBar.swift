@@ -21,10 +21,15 @@ final class InstagramTabBar: UIView {
         stack.axis = .horizontal
         stack.distribution = .fillEqually
         for tab in TabItem.allCases {
-            let button = UIButton(type: .custom)
+            // A configuration button that never restyles itself for state: Instagram's tab glyphs do not
+            // dim while pressed, as a custom UIButton's image does.
+            var configuration = UIButton.Configuration.plain()
+            configuration.contentInsets = .zero
+            configuration.baseForegroundColor = .label
+            let button = UIButton(configuration: configuration)
+            button.automaticallyUpdatesConfiguration = false
             button.accessibilityLabel = tab.title
             button.tintColor = .label
-            button.imageView?.contentMode = .center
             button.addAction(UIAction { [weak self] _ in self?.onTap?(tab) }, for: .touchUpInside)
             buttons[tab] = button
             let badge = UIView()
@@ -84,9 +89,9 @@ final class InstagramTabBar: UIView {
             let isSelected = tab == selected
             button.accessibilityTraits = isSelected ? [.button, .selected] : .button
             if tab == .profile, let avatar {
-                button.setImage(Self.avatarImage(avatar, selected: isSelected, ring: UIColor.label.resolvedColor(with: traitCollection)), for: .normal)
+                button.configuration?.image = Self.avatarImage(avatar, selected: isSelected, ring: UIColor.label.resolvedColor(with: traitCollection))
             } else {
-                button.setImage(tab.glyph(selected: isSelected).image(pointSize: 24), for: .normal)
+                button.configuration?.image = tab.glyph(selected: isSelected).image(pointSize: 24)
             }
         }
     }

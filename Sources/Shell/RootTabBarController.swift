@@ -16,7 +16,8 @@ final class RootTabBarController: UIViewController {
     private(set) var selectedTab: TabItem = .home
     private var cancellables = Set<AnyCancellable>()
     private var unreadTimer: Timer?
-    /// Fires once when Home (or the login page) is ready to reveal behind the splash.
+    /// Fires once when the launch splash should go: the visible tab root is ready, or the user (or a
+    /// notification) left Home before it was (`launchReady`).
     var onLaunchReady: (() -> Void)?
 
     init(environment: AppEnvironment) {
@@ -116,6 +117,9 @@ final class RootTabBarController: UIViewController {
         tabBar.select(tab)
         setNeedsStatusBarAppearanceUpdate()
         refreshUnread()
+        // The splash waits for Home; once another tab is shown (a notification opening Messages, say),
+        // Home is detached and may never report ready, so the new tab's skeleton takes over now.
+        if tab != .home { launchReady() }
     }
 
     /// Instagram's unread-activity dot on the Home header heart, read from the Home page's (hidden)
@@ -129,14 +133,24 @@ final class RootTabBarController: UIViewController {
     }
 
     /// Tapping the selected tab: scroll to top; at the top, pop to root; at the root's top,
-    /// Home, Messages and Profile reload (Search does nothing more).
+    /// Home, Messages and Profile refresh with the spinner over the current content, like a pull
+    /// (Search does nothing more).
     private func reselect(_ tab: TabItem) {
         let navigation = selectedNavigation
         if let page = navigation.topViewController as? WebPageViewController, page.scrollToTop() { return }
         if navigation.viewControllers.count > 1 { navigation.popToRootViewController(animated: true); return }
         guard tab != .search, let root = navigation.viewControllers.first as? WebPageViewController else { return }
         Haptics.selection()
-        root.reload()
+        root.beginProgrammaticRefresh()
+    }
+
+    /// The foreground refresh after a long absence (`SceneDelegate`): on screen, the spinner over the
+    /// current feed; otherwise Home reloads the next time it appears.
+    func refreshHomeAfterAbsence() {
+        guard let home = homePage else { return }
+        let onScreen = selectedTab == .home && navigations[.home]?.topViewController === home
+            && home.viewIfLoaded?.window != nil && presentedViewController == nil
+        if onScreen { home.beginProgrammaticRefresh() } else { home.reloadWhenNextVisible() }
     }
 
     // MARK: Session changes
@@ -149,9 +163,12 @@ final class RootTabBarController: UIViewController {
         return PageNavigationController(tab: tab, root: root)
     }
 
-    /// A Home-tab root that is not the feed (e.g. the login page that replaced it) also ends the splash.
+    /// The visible tab's root being ready ends the splash: any tab root but the Home feed, which waits
+    /// for its tray as well (`HomePageViewController.onLaunchReady`). That covers the login page that
+    /// replaced the feed, and a launch that opened on another tab.
     func pageDidBecomeReady(_ page: WebPageViewController) {
-        guard !(page is HomePageViewController), page.placement == .tabRoot(.home) else { return }
+        guard onLaunchReady != nil, case .tabRoot(let tab) = page.placement, tab == selectedTab,
+              !(page is HomePageViewController) else { return }
         launchReady()
     }
 
