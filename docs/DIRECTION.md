@@ -110,7 +110,7 @@ Default tabs, in Instagram's native order with the Reels slot removed:
 | --- | --- | --- |
 | Home | `/?variant=following` | Native header + stories tray; filtered feed |
 | Search | `/explore/` | Account search only; idle "caught up" state rendered natively |
-| Messages | `/direct/inbox/` | Messenger glyph; title is the signed-in username; threads and the composer hide the tab bar; replaces Create (decision below) |
+| Messages | `/direct/inbox/` | Paper plane glyph (outline, filled when selected); title is the signed-in username; threads and the composer hide the tab bar; replaces Create (decision below) |
 | Profile | `/<own username>/` | Avatar glyph; tapping the selected tab scrolls to top, second tap reloads |
 
 **Create tab decision (Phase 1): replaced by Messages.** Notifications moved to the Home header only (owner's choice, cycle 1). m-web has no URL entry
@@ -562,3 +562,6 @@ C1–C12, D1–D10, E1–E5 and the native-feel list). Decisions taken:
 - Also: launch storyboard mirroring the splash and a 3 s splash cap (§3.1); pull-style refresh for re-taps and the
   foreground refresh (§3.3); no push haptic (§1); Profile username discovery and the native menu sheet (§3.1); the
   bridge message buffer and per-page theme memory (§3.4); signed-out rebuild of stale tabs (§3.2).
+- **Messages tab glyph (owner's choice, 2026-12-15):** the Messages tab shows a paper plane (outline, filled when
+  selected) instead of the Messenger bolt-in-bubble. The owner also confirmed: the tab order stays Home/Search/Messages/Profile,
+  the tab-change haptic stays, and "Paid partnership" posts stay hidden as ads.

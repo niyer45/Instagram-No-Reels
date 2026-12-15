@@ -232,6 +232,7 @@ Items from the 2026-12-15 fix round (0.6.0, build 16). Debug captures named here
 - [ ] The native bar colour does not flicker while scrolling any page.
 - [ ] Popping back from a page with a different surface colour restores the right native bar colour.
 - [ ] Tab glyphs and the profile avatar do not dim while pressed; glyph colour and centring are unchanged in light and dark.
+- [ ] Messages tab shows a paper plane: outline when unselected, filled when selected, same size and weight as the other tabs.
 
 ### Tab bar and refresh
 

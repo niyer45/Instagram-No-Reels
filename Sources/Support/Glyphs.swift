@@ -4,10 +4,13 @@ import UIKit
 /// path data with `SVGPath` and rendered as template images so they follow the tint colour.
 enum Glyph: CaseIterable {
     case home, homeSelected, search, searchSelected, heart, heartSelected
-    case messenger, messengerSelected, person, personSelected, back, menu, compose, close
+    case paperPlane, paperPlaneSelected, person, personSelected, back, menu, compose, close
     case chevronDown
 
-    private enum Paint { case stroke(CGFloat), fill(evenOdd: Bool), knockout }
+    private enum Paint { case stroke(CGFloat), fill(evenOdd: Bool), knockout, knockoutStroke(CGFloat) }
+
+    /// The paper plane's outline: nose, left wing tip, tail notch, lower wing tip.
+    static let planeBody = "M21.25 2.75 2.75 10.25 10.5 13.5 13.75 21.25Z"
 
     private var layers: [(String, Paint)] {
         switch self {
@@ -23,13 +26,12 @@ enum Glyph: CaseIterable {
             return [("M16.792 3.904A4.989 4.989 0 0 1 21.5 9.122c0 3.072-2.652 4.959-5.197 7.222-2.512 2.243-3.865 3.469-4.303 3.752-.477-.309-2.143-1.823-4.303-3.752C5.141 14.072 2.5 12.167 2.5 9.122a4.989 4.989 0 0 1 4.708-5.218 4.21 4.21 0 0 1 3.675 1.941c.84 1.175.98 1.763 1.12 1.763s.278-.588 1.11-1.766a4.17 4.17 0 0 1 3.679-1.938m0-2a6.04 6.04 0 0 0-4.797 2.127 6.052 6.052 0 0 0-4.787-2.127A6.985 6.985 0 0 0 .5 9.122c0 3.61 2.55 5.827 5.015 7.97.283.246.569.494.853.747l1.027.918a44.998 44.998 0 0 0 3.518 3.018 2 2 0 0 0 2.174 0 45.263 45.263 0 0 0 3.626-3.115l.922-.824c.293-.26.59-.519.885-.774 2.334-2.025 4.98-4.32 4.98-7.94a6.985 6.985 0 0 0-6.708-7.218Z", .fill(evenOdd: true))]
         case .heartSelected:
             return [("M17.075 1.987a5.852 5.852 0 0 0-5.07 2.66l-.008.012-.01-.014a5.878 5.878 0 0 0-5.062-2.658A6.719 6.719 0 0 0 .5 8.952c0 3.514 2.581 5.757 5.077 7.927.302.262.607.527.91.797l1.089.973c2.112 1.89 3.149 2.813 3.642 3.133a1.438 1.438 0 0 0 1.564 0c.472-.306 1.334-1.07 3.755-3.234l.978-.874c.314-.28.631-.555.945-.827 2.478-2.15 5.04-4.372 5.04-7.895a6.719 6.719 0 0 0-6.425-6.965Z", .fill(evenOdd: false))]
-        case .messenger:
-            return [("M12.003 2.001a9.705 9.705 0 1 1 0 19.4 10.876 10.876 0 0 1-2.895-.384.798.798 0 0 0-.533.04l-1.984.876a.801.801 0 0 1-1.123-.708l-.054-1.78a.806.806 0 0 0-.27-.569 9.49 9.49 0 0 1-3.14-7.175 9.65 9.65 0 0 1 10-9.7Z", .stroke(1.739)),
-                    ("M17.79 10.132a.659.659 0 0 0-.962-.873l-2.556 2.05a.63.63 0 0 1-.758.002L11.06 9.47a1.576 1.576 0 0 0-2.277.42l-2.567 3.98a.659.659 0 0 0 .961.875l2.556-2.049a.63.63 0 0 1 .759-.002l2.452 1.84a1.576 1.576 0 0 0 2.278-.42Z", .fill(evenOdd: false))]
-        case .messengerSelected:
-            // The bubble filled, with the bolt knocked out to transparent.
-            return [("M12.003 2.001a9.705 9.705 0 1 1 0 19.4 10.876 10.876 0 0 1-2.895-.384.798.798 0 0 0-.533.04l-1.984.876a.801.801 0 0 1-1.123-.708l-.054-1.78a.806.806 0 0 0-.27-.569 9.49 9.49 0 0 1-3.14-7.175 9.65 9.65 0 0 1 10-9.7Z", .fill(evenOdd: false)),
-                    ("M17.79 10.132a.659.659 0 0 0-.962-.873l-2.556 2.05a.63.63 0 0 1-.758.002L11.06 9.47a1.576 1.576 0 0 0-2.277.42l-2.567 3.98a.659.659 0 0 0 .961.875l2.556-2.049a.63.63 0 0 1 .759-.002l2.452 1.84a1.576 1.576 0 0 0 2.278-.42Z", .knockout)]
+        case .paperPlane:
+            // A plane pointing up-right: outer outline with a tail notch, and the fold from the nose to the notch.
+            return [(Self.planeBody, .stroke(2)), ("M21.25 2.75 10.5 13.5", .stroke(2))]
+        case .paperPlaneSelected:
+            // The body filled (stroked too, for the same rounded corners), with the fold cut out to transparent.
+            return [(Self.planeBody, .fill(evenOdd: false)), (Self.planeBody, .stroke(2)), ("M19.75 4.25 10.5 13.5", .knockoutStroke(1.5))]
         case .person:
             return [("M12 12.5a4.25 4.25 0 1 0 0-8.5 4.25 4.25 0 0 0 0 8.5Z", .stroke(1.75)), ("M4.5 21c.7-3.6 3.8-6 7.5-6s6.8 2.4 7.5 6", .stroke(1.75))]
         case .personSelected:
@@ -72,6 +74,11 @@ enum Glyph: CaseIterable {
                 case .knockout:
                     cg.setBlendMode(.clear)
                     cg.fillPath()
+                    cg.setBlendMode(.normal)
+                case .knockoutStroke(let width):
+                    cg.setLineWidth(width)
+                    cg.setBlendMode(.clear)
+                    cg.strokePath()
                     cg.setBlendMode(.normal)
                 }
             }

@@ -29,7 +29,7 @@ enum TabItem: Int, CaseIterable {
         switch self {
         case .home: return selected ? .homeSelected : .home
         case .search: return selected ? .searchSelected : .search
-        case .messages: return selected ? .messengerSelected : .messenger
+        case .messages: return selected ? .paperPlaneSelected : .paperPlane
         case .profile: return selected ? .personSelected : .person
         }
     }

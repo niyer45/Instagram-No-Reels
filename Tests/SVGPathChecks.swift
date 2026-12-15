@@ -51,5 +51,17 @@ enum SVGPathChecks {
         } else {
             check(false, "heart icon parses")
         }
+
+        // The paper plane tab glyphs (Glyphs.swift, which needs UIKit, so the data is repeated here):
+        // body and fold must parse and, with half the 2 pt stroke added, stay inside the 24-unit grid.
+        let planeBody = "M21.25 2.75 2.75 10.25 10.5 13.5 13.75 21.25Z"
+        for (name, d) in [("plane body", planeBody), ("plane fold", "M21.25 2.75 10.5 13.5"), ("plane fold cut", "M19.75 4.25 10.5 13.5")] {
+            if let b = bbox(d) {
+                check(b.minX - 1 >= 0 && b.minY - 1 >= 0 && b.maxX + 1 <= 24 && b.maxY + 1 <= 24, "\(name) bbox plus stroke inside 0...24")
+            } else {
+                check(false, "\(name) parses")
+            }
+        }
+        check(near(bbox(planeBody), 2.75, 2.75, 18.5, 18.5), "plane body spans 2.75...21.25 on both axes")
     }
 }
