@@ -6,19 +6,20 @@ Sign in with your existing Instagram account through Instagram’s own page. Thi
 
 ## Features
 
-- **Native shell:** Instagram-style native tab bar, headers, push navigation with swipe-back, skeleton loading and pull-to-refresh around Instagram’s own pages.
+- **Native shell:** Instagram-style native tab bar, headers, push navigation with a full-width back swipe (it gives way to carousels and other horizontal scrollers), skeleton loading and pull-to-refresh around Instagram’s own pages. Web pages do not zoom, show no keyboard “‹ › Done” bar, and composer pages keep their field on top of the keyboard. Instagram’s web header actions that native has no button for (New message “Chat”, a thread’s call and info buttons, a profile’s “…”) stay tappable.
 - **Following-first Home:** native Home header with Instagram’s wordmark, and Instagram’s Stories tray above posts from Instagram’s own Following feed, which Instagram limits to accounts you follow.
 - **Local content filters:** on the Following feed, hides ads, suggested posts, Reels and posts past the two-day cutoff; every other post shows. Other feeds keep an evidence-based rule that requires confirmation that you follow the author.
 - **Stories and Messages:** Instagram’s signed-in story viewer opens full screen; Notifications push from the Home header heart (with an unread dot).
 - **Message notifications (optional, off by default):** a local notification for a new direct message, found by a background check of the inbox. iOS decides when it runs, so they are delayed, not instant.
 - **Account search:** preserves Instagram’s search bar and account results while hiding the Explore media grid. A native caught-up state appears only while Search is idle and disappears on interaction or focus.
-- **Retained tabs:** Home, Search, Messages and your Profile keep their pages and scroll positions during tab visits. Tapping the selected tab scrolls to top, then pops to its root, then reloads.
+- **Retained tabs:** Home, Search, Messages and your Profile keep their pages and scroll positions during tab visits. Tapping the selected tab scrolls to top, then pops to its root, then refreshes with the spinner over the current content.
 - **Stable refresh:** pull-to-refresh holds the released pull distance until the replacement feed is ready, then settles the header, Stories, and posts together.
-- **Fast start:** Home’s web view starts loading before the interface is built; the branded splash waits only for Home and is never shown again during navigation. Instagram’s website splash is suppressed.
+- **Fast start:** Home’s web view starts loading before the interface is built; a launch screen with the same layout as the branded splash shows from the first frame, and the splash waits for Home (or the visible tab) for at most about 3 seconds and is never shown again during navigation. Instagram’s website splash is suppressed.
 - **Offline and failures:** a native “No internet connection” banner slides in under the header while offline; a page that fails shows Instagram-style “Couldn’t refresh feed” / “Couldn’t load …” text with Retry, and retries by itself when the connection returns.
-- **Foreground refresh:** returning after 30 minutes or more refreshes Home like the native app; shorter visits leave every page and scroll position as they were.
+- **Foreground refresh:** returning after 30 minutes or more refreshes Home like the native app, with the spinner over the old feed; shorter visits leave every page and scroll position as they were.
 - **Light on memory:** only the top four pages of a stack keep their web documents, and pages that are off screen unload on a memory warning; both come back from a snapshot when shown again, Home at its previous scroll position where possible.
-- **Dark appearance:** original dark app icon, launch graphics, and backgrounds matched to Instagram’s page.
+- **Dark appearance:** original dark app icon and launch graphics, and the native app’s pure-black surfaces with #262626 separators, applied to Instagram’s pages as well.
+- **Profile:** your own profile with the account-switcher chevron and a native half-height menu (Settings and activity, Content filters, Sign out); the tab finds your username by itself after a fresh sign-in.
 
 Home initially filters recognized posts older than two days. An inline caught-up message can reveal older followed-account content, and downward scrolling near the cutoff can continue into older posts. Intentional profile and post-detail browsing does not apply Home’s two-day restriction or non-Following feeds’ membership check.
 
@@ -106,7 +107,10 @@ The simulator cannot sign in to Instagram, so signed-in behaviour is validated o
 - Pagination uses Instagram’s existing page handlers and available content; it cannot guarantee an unlimited feed.
 - Live tab state is retained within the running app session. A terminated web-content process reloads the page behind its skeleton, and a page unloaded to save memory reloads when shown; Instagram may then show newer content than before, and the scroll position is restored only as far as the reloaded page reaches.
 - Message notifications depend on iOS background app refresh: iOS runs the check every so often (usually within an hour, sometimes much later or not at all, and not after a force quit or with Background App Refresh or Low Power Mode off). They are not instant, and detection depends on Instagram’s inbox markup.
-- Instagram’s website has no create-post route, so the native Create tab is replaced by Messages.
+- Instagram’s website has no create-post route, so the native Create tab is replaced by Messages, and the Profile header has no “+” button.
+- Removing the keyboard’s “‹ › Done” bar uses a private WebKit class at run time. It is acceptable for this sideloaded personal app but would not pass App Store review; if WebKit changes, the bar simply comes back.
+- The dark palette sets Instagram’s own colour variables by name. If Instagram renames them, the page background stays black but some cards or sheets may show Instagram’s grey again.
+- On a non-English Following feed, a sponsored post is hidden only when Instagram’s data marks it as an ad; its label in another language is not recognized.
 - Reposting a post to your story is not available: Instagram’s website does not offer it, and the app never calls Instagram’s private API, so this stays a native-app-only feature.
 
 ## Project layout

@@ -497,18 +497,12 @@ function findTopBar(kind){
               where Instagram put them (the right-hand side);
    - kept:    data-native-top-bar="kept", the whole bar stays visible: its structure is ambiguous (no back control
               found among its controls, or more than TOP_BAR_MAX_ACTIONS actions).
-   NativeSkin.css cannot be edited from this package, so the partial plan sets minimal inline styles (topBarStyle)
-   that a CSS rule keyed on these attributes should replace. */
+   NativeSkin.css styles the partial plan from these attributes (transparent bar that ignores taps, hidden branches
+   keep their layout, actions take taps); this script sets no inline styles. */
 const TOP_BAR_CONTROLS='a[href],button,[role="button"],[role="link"]';
 const TOP_BAR_BACK='[aria-label="Back"],[aria-label="Go back"],[aria-label="Close"]';
 const TOP_BAR_BACK_LABEL=/^(back|go back|close)$/i;
 const TOP_BAR_MAX_ACTIONS=4;
-const TOP_BAR_STYLES={bar:{'background-color':'transparent','border-color':'transparent','box-shadow':'none','pointer-events':'none'},hidden:{visibility:'hidden'},action:{'pointer-events':'auto'}};
-function topBarStyle(node,which,on){
- const style=node&&node.style;if(!style||typeof style.setProperty!=='function')return;
- for(const [name,value] of Object.entries(TOP_BAR_STYLES[which])){
-  if(on)style.setProperty(name,value,'important');else if(typeof style.removeProperty==='function')style.removeProperty(name);}
-}
 function isBackControl(control){
  return TOP_BAR_BACK_LABEL.test(control.getAttribute('aria-label')||'')||!!control.querySelector(TOP_BAR_BACK);}
 function isTitleControl(control){
@@ -520,7 +514,7 @@ function topBarPlan(bar,kind){
  if(typeof bar.querySelectorAll!=='function'||kind==='home'||kind==='inbox'||bar.querySelector('svg[aria-label="Instagram"]'))return {mode:'hide'};
  // Rendered by Instagram: no display:none / visibility:hidden between the control and the bar. Rects are not used,
  // because a bar this code already hid (display:none) is re-planned on later scans.
- // Inside a branch we hid ourselves (inline visibility:hidden, inherited), only display counts.
+ // Inside a branch we hid ourselves (the skin's visibility:hidden, inherited), only display counts.
  const rendered=control=>{if(typeof getComputedStyle!=='function')return true;
   const ours=!!(control.closest&&control.closest('[data-native-top-bar-hidden]'));
   for(let node=control;node&&node!==bar;node=node.parentElement){
@@ -538,13 +532,13 @@ function topBarPlan(bar,kind){
   if(actions.some(a=>child.contains(a)))collect(child);else hidden.push(child);}})(bar);
  return {mode:'partial',hidden,actions};
 }
-/** Removes partial/kept marks and inline styles from a bar and its descendants. */
+/** Removes partial/kept marks from a bar and its descendants. */
 function clearTopBar(bar){
  if(!bar)return;
- if(bar.getAttribute('data-native-top-bar')!==null){bar.removeAttribute('data-native-top-bar');topBarStyle(bar,'bar',false);}
+ if(bar.getAttribute('data-native-top-bar')!==null)bar.removeAttribute('data-native-top-bar');
  if(typeof bar.querySelectorAll!=='function')return;
- for(const node of bar.querySelectorAll('[data-native-top-bar-hidden]')){node.removeAttribute('data-native-top-bar-hidden');topBarStyle(node,'hidden',false);}
- for(const node of bar.querySelectorAll('[data-native-top-bar-action]')){node.removeAttribute('data-native-top-bar-action');topBarStyle(node,'action',false);}
+ for(const node of bar.querySelectorAll('[data-native-top-bar-hidden]'))node.removeAttribute('data-native-top-bar-hidden');
+ for(const node of bar.querySelectorAll('[data-native-top-bar-action]'))node.removeAttribute('data-native-top-bar-action');
 }
 /** Applies the bar's plan; re-planned on every scan so a bar whose actions render late switches plan. Returns the plan mode. */
 function applyTopBar(bar,kind){
@@ -553,11 +547,10 @@ function applyTopBar(bar,kind){
  if(bar.getAttribute('data-native-hidden')==='header')bar.removeAttribute('data-native-hidden');
  if(plan.mode==='kept'){clearTopBar(bar);bar.setAttribute('data-native-top-bar','kept');return plan.mode;}
  if(bar.getAttribute('data-native-top-bar')!=='partial')bar.setAttribute('data-native-top-bar','partial');
- topBarStyle(bar,'bar',true);
- for(const node of bar.querySelectorAll('[data-native-top-bar-hidden]'))if(!plan.hidden.includes(node)){node.removeAttribute('data-native-top-bar-hidden');topBarStyle(node,'hidden',false);}
- for(const node of bar.querySelectorAll('[data-native-top-bar-action]'))if(!plan.actions.includes(node)){node.removeAttribute('data-native-top-bar-action');topBarStyle(node,'action',false);}
- for(const node of plan.hidden){tabSet(node,'data-native-top-bar-hidden');topBarStyle(node,'hidden',true);}
- for(const node of plan.actions){tabSet(node,'data-native-top-bar-action');topBarStyle(node,'action',true);}
+ for(const node of bar.querySelectorAll('[data-native-top-bar-hidden]'))if(!plan.hidden.includes(node))node.removeAttribute('data-native-top-bar-hidden');
+ for(const node of bar.querySelectorAll('[data-native-top-bar-action]'))if(!plan.actions.includes(node))node.removeAttribute('data-native-top-bar-action');
+ for(const node of plan.hidden)tabSet(node,'data-native-top-bar-hidden');
+ for(const node of plan.actions)tabSet(node,'data-native-top-bar-action');
  return plan.mode;
 }
 // App banners. The text test reads every link and button, so a full scan runs at most every BANNER_INTERVAL_MS (one
@@ -779,7 +772,7 @@ function scanChrome(){
    const heading=header.querySelector('h1,h2,[role="heading"]');const text=(heading&&heading.textContent||'').trim();
    if(text&&text.length<=80&&text!==webTitle){webTitle=text;postRoute();}}
   scanFollowingBar();
- }else for(const bar of document.querySelectorAll('[data-native-top-bar]'))clearTopBar(bar); // web chrome shown: no inline styles stay behind
+ }else for(const bar of document.querySelectorAll('[data-native-top-bar]'))clearTopBar(bar); // web chrome shown: no partial/kept marks stay behind
  scanBanners();
  scanStoriesRow();
  scanDialogs();
@@ -1021,6 +1014,21 @@ function tabUnread(){
  return false;
 }
 
+/** Profile buttons that each sit in their own wrapper (C9). The row is the buttons' nearest common ancestor, marked
+    data-native-profile-button-row only when every child of it is a plain wrapper chain (one element child per level)
+    down to exactly one profile button. Buttons that are direct siblings need no mark: NativeSkin.css matches them. */
+function tabMarkButtonRow(scope){
+ const buttons=Array.from(scope.querySelectorAll('[data-native-profile-button]'));if(buttons.length<2)return;
+ let row=buttons[0].parentElement;
+ while(row&&row!==scope&&!buttons.every(b=>row.contains(b)))row=row.parentElement;
+ if(!row||!buttons.every(b=>row.contains(b)))return;
+ const kids=Array.from(row.children||[]);
+ if(kids.length<2||kids.some(kid=>kid.hasAttribute('data-native-profile-button')))return;
+ const wrapped=kids.every(kid=>{let node=kid;
+  while(node&&!node.hasAttribute('data-native-profile-button')){const children=node.children||[];if(children.length!==1)return false;node=children[0];}
+  return !!node;});
+ if(wrapped)tabSet(row,'data-native-profile-button-row');
+}
 // Profile (own and other profiles alike, by page kind): header, buttons, counts, tab strip without Reels, grid.
 let tabSwitcher=null;
 function tabScanProfile(){
@@ -1035,6 +1043,7 @@ function tabScanProfile(){
    if(text.length>30||!TAB_PROFILE_BUTTON.test(text)||control.closest('[role="dialog"],[role="tablist"]'))continue;
    if(control.parentElement&&control.parentElement.closest('[data-native-profile-button]'))continue;
    tabSet(control,'data-native-profile-button',TAB_FOLLOW_PRIMARY.test(text)?'primary':'secondary');}
+  tabMarkButtonRow(scope);
   for(const node of header.querySelectorAll('a,li,span')){
    if(!TAB_COUNT.test(tabText(node)))continue;
    if(Array.from(node.children||[]).some(child=>TAB_COUNT.test(tabText(child))))continue;

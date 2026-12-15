@@ -226,6 +226,21 @@ test('profile header: 90 pt avatar with its ring, native buttons and counts',()=
  assert.deepEqual(p.document.querySelectorAll('[data-native-profile-count]').map(n=>n.tagName),['LI','A']);
 });
 
+test('profile buttons in separate wrappers: their row is marked; sibling buttons and mixed rows are not',()=>{
+ const sib=profilePage();
+ assert.equal(sib.document.querySelector('[data-native-profile-button-row]'),null,'direct siblings need no mark');
+ // Replaces the fixture's button row (the second child of the header's parent).
+ const withRow=row=>profilePage((body,main)=>{const box=main.children[0];box.children[1]=row;row.parentElement=box;});
+ const button=text=>h('div',{role:'button'},[],{text});
+ const row=h('div',{},[h('div',{},[h('div',{},[button('Following')])]),h('div',{},[button('Message')])]);
+ assert.deepEqual(withRow(row).document.querySelectorAll('[data-native-profile-button-row]'),[row]);
+ const mixed=h('div',{},[h('div',{},[button('Follow')]),h('div',{},[button('Message'),h('span',{},[],{text:'note'})])]);
+ assert.equal(withRow(mixed).document.querySelector('[data-native-profile-button-row]'),null,'a wrapper holding more than its button is not a plain wrapper');
+ const css=fs.readFileSync(path.join(__dirname,'../Resources/NativeSkin.css'),'utf8');
+ assert.match(css,/\[data-native-profile-button-row\] \[data-native-profile-button\] \{/);
+ assert.match(css,/\[data-native-profile-button-row\] > \* \{ flex: 1 1 0 !important; min-width: 0 !important; \}/);
+});
+
 test('profile tab strip hides the Reels tab and the grid becomes 3:4 portrait tiles in rows',()=>{
  const p=profilePage();
  const list=p.document.querySelector('[role="tablist"]');assert.equal(list.getAttribute('data-native-profile-tabs'),'');

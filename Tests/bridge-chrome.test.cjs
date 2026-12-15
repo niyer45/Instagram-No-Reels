@@ -5,6 +5,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path');
 const {h,bridgePage}=require('./fake-dom.cjs');
 const source=fs.readFileSync(path.join(__dirname,'../Resources/Bridge.js'),'utf8');
+const skin=fs.readFileSync(path.join(__dirname,'../Resources/NativeSkin.css'),'utf8');
 const page=(pathname,build,opts)=>bridgePage(source,pathname,build,opts);
 const mark=el=>el.getAttribute('data-native-hidden');
 const rect=(top,left,width,height)=>({rect:{top,left,width,height}});
@@ -63,11 +64,8 @@ test('New message: Back and the title are hidden, "Chat" stays visible and tappa
  const chat=p.bar.children[2];
  assert.deepEqual(actionOf(p),[chat]);
  assert.deepEqual(hiddenOf(p),[p.bar.children[0],p.bar.children[1]]);
- // Inline styles stand in for NativeSkin.css rules (see the report): hidden parts keep their layout.
- assert.equal(p.bar.children[0].style.visibility,'hidden');assert.equal(p.bar.children[1].style.visibility,'hidden');
- assert.equal(chat.style['pointer-events'],'auto');assert.equal(chat.style.visibility,undefined);
- assert.equal(p.bar.style['background-color'],'transparent');assert.equal(p.bar.style['pointer-events'],'none');
- assert.equal(p.bar.style.priorities['background-color'],'important');
+ // NativeSkin.css styles the marks; the script sets no inline styles.
+ for(const node of [p.bar,...p.bar.descendants()])assert.deepEqual(Object.keys(node.style).filter(k=>k!=='priorities'&&typeof node.style[k]!=='function'),[],'no inline styles');
  assert.equal(p.spacer.getAttribute('data-native-header-spacer'),null,'the strip keeps its reserved height');
  assert.equal(p.of('route').at(-1).title,'New message','the native header still gets the title');
  assert.equal(p.html.querySelector('[data-native-hidden]'),null);
@@ -117,20 +115,26 @@ test('an ambiguous bar stays visible whole rather than hiding controls',()=>{
  // Too many actions.
  const many=page('/accounts/edit/',withBar(()=>[backButton(),...[1,2,3,4,5].map(i=>h('div',{role:'button'},[h('svg',{})],rect(8,100+i*40,28,28)))]));
  assert.equal(mark(many.bar),null);assert.equal(many.bar.getAttribute('data-native-top-bar'),'kept');
- assert.equal(hiddenOf(many).length,0);assert.equal(many.bar.style['background-color'],undefined,'no inline styles');
+ assert.equal(hiddenOf(many).length,0);
  // An action that wraps the back control.
  const nested=page('/accounts/edit/',withBar(()=>[h('div',{role:'button'},[h('div',{},[h('svg',{'aria-label':'Back'})],rect(8,8,28,28)),h('span',{},[],{text:'Done'})],rect(4,4,382,36)),h('div',{role:'button'},[],{text:'Next',...rect(8,340,40,28)})]));
  assert.equal(nested.bar.getAttribute('data-native-top-bar'),'partial','the outer back-labelled control is the back control');
 });
 
-test('a bar whose action renders late switches from hidden to partial; web chrome shown clears inline styles',()=>{
+test('a bar whose action renders late switches from hidden to partial; web chrome shown clears the marks',()=>{
  const p=page('/direct/new/',withBar(()=>[backButton(),h('h1',{},[],{text:'New message',...rect(10,140,110,24)})]));
  assert.equal(mark(p.bar),'header');
  const chat=h('div',{role:'button'},[],{text:'Chat',...rect(8,330,50,28)});p.bar.appendChild(chat);p.scan();
  assert.equal(mark(p.bar),null);assert.equal(p.bar.getAttribute('data-native-top-bar'),'partial');assert.deepEqual(actionOf(p),[chat]);
  p.window.__instagram.layout({hideChrome:false});p.scan();
  assert.equal(p.bar.getAttribute('data-native-top-bar'),null);assert.equal(hiddenOf(p).length,0);assert.equal(actionOf(p).length,0);
- assert.equal(p.bar.style['background-color'],undefined);assert.equal(p.bar.children[0].style.visibility,undefined);
+});
+
+test('NativeSkin.css styles the partial top bar marks, only while web chrome is hidden',()=>{
+ const rule=sel=>{const m=skin.match(new RegExp('html\\[data-native-chrome="hidden"\\] '+sel.replace(/[[\]"]/g,'\\$&')+' \\{([^}]*)\\}'));return m&&m[1];};
+ assert.match(rule('[data-native-top-bar="partial"]')||'',/background-color: transparent !important;.*pointer-events: none !important/);
+ assert.match(rule('[data-native-top-bar-hidden]')||'',/visibility: hidden !important/);
+ assert.match(rule('[data-native-top-bar-action]')||'',/pointer-events: auto !important/);
 });
 
 test('re-planning does not depend on layout: a bar hidden by the skin (zero rects) and our own hidden branches keep their plan',()=>{
@@ -140,7 +144,7 @@ test('re-planning does not depend on layout: a bar hidden by the skin (zero rect
  for(const node of [p.bar,...p.bar.descendants()])node.rect={top:0,left:0,width:0,height:0};
  p.bar.appendChild(h('div',{role:'button'},[],{text:'Chat'}));p.scan();
  assert.equal(p.bar.getAttribute('data-native-top-bar'),'partial');
- // Our inline visibility:hidden is inherited by the back control: it is still the back control.
+ // The skin's visibility:hidden on our hidden branch is inherited by the back control: it is still the back control.
  p.bar.children[0].css.visibility='hidden';p.bar.children[0].children[0].css.visibility='hidden';p.scan();
  assert.equal(p.bar.getAttribute('data-native-top-bar'),'partial');assert.equal(hiddenOf(p).length,2);
  // Instagram's own hidden controls (display:none) are not actions.

@@ -10,7 +10,8 @@ import UIKit
 /// is unknown the tab waits `usernameWait` seconds, then loads the signed-in Edit profile page
 /// (`settingsURL`) behind the skeleton to learn it (the page's web tab bar feeds the bridge's own
 /// detection; `usernameProbe` reads the page as well) and then loads the profile. If that also
-/// fails, the page's 20 s timeout shows the failure state; its Retry and a tab re-tap start over.
+/// fails, the page's 20 s timeout shows the failure state ("Couldn't load profile"); its Retry and a
+/// tab re-tap start over (`reloadWithoutURL()` with no page yet, else the fallback page reloads).
 /// Whenever the username changes (account switch), the tab loads the new account's profile.
 @MainActor
 final class ProfilePageViewController: WebPageViewController {
@@ -64,6 +65,9 @@ final class ProfilePageViewController: WebPageViewController {
 
     /// The fallback page waits behind the profile skeleton, not a list skeleton.
     override var skeletonLayout: SkeletonLayout? { discovery == .idle ? super.skeletonLayout : .profile }
+
+    /// The fallback page stands in for the profile, so its failure reads as the profile's.
+    override var failureTitle: String { discovery == .idle ? super.failureTitle : LoadFailureView.title(for: .profile) }
 
     override func layoutPage() {
         super.layoutPage()
@@ -134,11 +138,11 @@ final class ProfilePageViewController: WebPageViewController {
         discovery = .idle
     }
 
-    /// Tab re-tap and the failure state's Retry: while the username is unknown, start discovery over
-    /// (the profile if the username arrived meanwhile, else the fallback page at once).
-    override func reload() {
-        if discovery == .waiting, url != nil { endDiscovery() }
-        guard isOwnProfileRoot, discovery != .idle || url == nil else { super.reload(); return }
+    /// Tab re-tap and the failure state's Retry with no page loaded yet: start discovery over (the
+    /// profile if the username arrived meanwhile, else the fallback page at once). With the fallback
+    /// page loaded, the ordinary `reload()` reloads it and its `ready` probes again.
+    override func reloadWithoutURL() {
+        guard isOwnProfileRoot else { super.reloadWithoutURL(); return }
         if let profile = environment.account.profileURL { loadProfile(profile) } else { loadFallback() }
     }
 
@@ -156,6 +160,7 @@ final class ProfilePageViewController: WebPageViewController {
     override func bridge(didReceive message: BridgeMessage) {
         super.bridge(didReceive: message)
         if discovery == .fallback, case .ready(let kind) = message, kind != .login, !isLoginContent {
+            probeGeneration += 1 // a reloaded fallback page starts one new probe; an older one stops
             probeUsername(attempt: 0, generation: probeGeneration)
         }
     }

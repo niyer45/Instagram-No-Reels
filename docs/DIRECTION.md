@@ -26,8 +26,8 @@ And must get:
   the user's avatar in the Profile tab).
 - A native Home header (Instagram wordmark, notifications heart) that
   scrolls away and returns like the native app.
-- Native pull-to-refresh, skeleton (shimmer) loading placeholders, light haptics on tab
-  changes and pushes.
+- Native pull-to-refresh, skeleton (shimmer) loading placeholders, a light haptic on tab
+  changes (none on pushes, as in the native app).
 - Retained tab state: every tab keeps its page and scroll position while you visit others.
 
 ## 2. Non-goals and constraints
@@ -49,9 +49,16 @@ And must get:
 showed only 1 of 7 Following-feed cards matched a data record, and unmatched video cards
 were hidden, so friends' posts went missing. The owner chose completeness over
 conservative hiding. Non-Following feeds keep the evidence-based rule.
+Since 2026-12-15: the English-only label gate applies only to non-Following feeds; a record that is "suggested" only
+because a JSON key above it says so does not hide an author known to be followed (`following === true`); profile and
+post pages hide only a Reel signal, an ad (record or label) or an explicit "Suggested" label, and leave an article with
+more than three post codes alone; hashtag, location, people and keyword-result pages are content pages (only
+`/explore/` and `/explore/search/…` are Search), where a tile hides only for a Reel record or icon.
 - Portrait iPhone first. iPad must not crash but is not a design target.
 - Dark appearance is the primary design target (matches the shipped icon and splash);
-  light must still work because Instagram's page may render light.
+  light must still work because Instagram's page may render light. Dark surfaces are pure
+  black (#000) with #262626 separators, native and web alike (2026-12-15; replaces the
+  website's #0C1014).
 
 ## 3. Architecture
 
@@ -62,11 +69,12 @@ overlays) hosted in `UIHostingController` / `UIHostingConfiguration`.
 Sources/
   App/            AppDelegate/SceneDelegate (UIKit lifecycle), AppEnvironment, AccountStore
   Shell/          RootTabBarController, TabItem, InstagramTabBar (styling, avatar item),
-                  SplashView
+                  SplashView (mirrored by Resources/LaunchScreen.storyboard)
   Navigation/     Router (URL -> Route -> presentation), RouteClassifier, RouteDecision,
                   PageNavigationController, ModalContainerController
   Pages/          WebPageViewController (one per page), HomePageViewController,
-                  SearchPageViewController, ProfilePageViewController (+ ProfileHeaderView),
+                  SearchPageViewController, ProfilePageViewController (+ ProfileHeaderView,
+                  ProfileMenuSheet),
                   PageHeaderView, HomeHeaderView, Wordmark*, StoriesTrayHost,
                   StoryViewerController, SkeletonView, LoadFailureView, OfflineBanner,
                   SearchIdleView, HomeDemo (DEBUG fixture harness)
@@ -77,11 +85,12 @@ Sources/
   Notifications/  MessageNotifications (setting, permission), MessageWatcher, InboxProbe (hidden web view),
                   InboxBaseline/InboxThread, BackgroundRefreshScheduler (§3.7)
   Support/        Haptics, Theme (colors, hairline), Glyphs + SVGPath, Diagnostics,
-                  Connectivity, DebugLaunchOptions (DEBUG only)
+                  Connectivity, KeyboardAccessoryRemoval, DebugLaunchOptions (DEBUG only)
 Resources/
   FeedFilter.js   post filtering (observe-only), status messages
   Bridge.js       route/navigate/ready/theme/avatar/story-viewer/tray messages to native
   NativeSkin.css  hides web chrome, native parity styling of web content
+  LaunchScreen.storyboard  launch screen, same layout as SplashView
 Tests/            node tests (.cjs) for JS; Swift checks compiled with swiftc
 ```
 
@@ -117,9 +126,25 @@ if Instagram's own content ever navigates there. Revisit if m-web gains a create
 Notifications lives in the Home header heart (it pushes on the Home stack and carries the
 unread dot). Tapping the selected tab: (1) if its page is scrolled down, scroll to top;
 (2) otherwise, if pages are pushed, pop to root; (3) otherwise Home, Messages and
-Profile reload with the skeleton (Home also reloads the Stories tray); Search does nothing
-more. The Profile tab waits on a skeleton until the bridge reports the signed-in username
-(cached between launches) and shows the login page when the session is signed out.
+Profile refresh pull-style (`beginProgrammaticRefresh()`, §3.3: the spinner over the current
+content, Home also reloads the Stories tray); Search does nothing more. Pops and pushes asked for
+while a transition runs are dropped (`PageNavigationController`). The Profile tab needs the
+signed-in username (bridge `avatar`, cached between launches): while it is unknown the tab waits
+8 s on its skeleton, then loads the signed-in Edit profile page (`/accounts/edit/`) hidden behind
+the skeleton to learn it (the page's web tab bar, the form's `username` field or the profile
+picture's alt text), then loads the profile; if that fails, the 20 s timeout shows "Couldn't load
+profile" and Retry or a re-tap starts over (`reloadWithoutURL()`). A signed-out session shows the
+login page. When the username changes (account switch) the tab loads the new account's profile.
+The own-profile header has the username with the account-switcher chevron and the menu, which
+opens a native half-height sheet (`ProfileMenuSheet`: Settings and activity, Content filters, Sign
+out with confirmation); the "+" (New post) button is gone.
+
+Launch: `Resources/LaunchScreen.storyboard` (`UILaunchStoryboardName`) draws the same layout as
+`SplashView` (black, logo 100 pt centred, branding 76×38 pt 24 pt above the bottom safe area), so
+the splash takes over without a jump; change them together. The splash ends when Home's feed and
+tray are ready, when the selected tab's root page (any page but the Home feed itself, e.g. the login
+page that replaced it) is ready, when the user shows another tab, or after 3 s, whichever is first.
+Tab buttons do not dim while pressed.
 
 ### 3.2 Pages
 
@@ -150,7 +175,12 @@ different post/profile than the current page, is cancelled in the web view and p
 natively: **push** for content pages (post, profile, comments, likes, activity, settings,
 other), **go to the Messages tab** for inbox (tab switch to its root) and thread and other
 `/direct/` pages (push on the Messages stack, switching to it first), **present full-screen** for `stories` and `create`, **replace
-root** for `login`. Same-page interactions (like, follow, open comment composer, expand
+root** for `login` from a tab root, from no page or once the session is known signed out; from a pushed page
+while the session is not known signed out, `login` pushes (Settings → "Forgot password?" keeps its Back chevron;
+`Presentation.resolved(fromPushedPage:signedOut:)`). A push is dropped while the target stack is in a transition and
+when the page on top is already that page (same route; for `other` also the same query; `StackStep`). A thread opened
+from the new-message composer (`/direct/new/`) replaces the composer in the stack. A message-notification tap first
+closes whatever is presented (the story viewer through Home's `closeStoryViewer(completion:)`, §3.3). Same-page interactions (like, follow, open comment composer, expand
 caption, variant toggles) stay in the web view. Links are decided in the window's capturing
 click phase, before Instagram's own handlers.
 
@@ -187,15 +217,52 @@ Phase 2 decisions (changed with the code; rationale in each line):
   `emailsignup`, `signup`, `password/reset`, `onetap`, `logout`, `/challenge`, `/checkpoint`,
   `/consent`, `/oauth`, `/two_factor`) count as login, in Bridge.js, RouteClassifier and
   FeedFilter alike, so Notifications (`/accounts/activity/`) and settings keep their headers.
+  The Router never marks the session signed out; pages do, from login content. A page counts as
+  signed in after a ready that proves a session, or any non-login ready while the session is known
+  signed in; after that, a login status or login ready off a login route (an "Add account" password
+  dialog, a login link) is ignored until its next document. When a known signed-in session is seen
+  signed out (Instagram's logout from a pushed Settings page), the Router gives every tab with pushed
+  pages or a ready signed-in root a fresh root page (`SessionEvidence.rebuildsAfterSignOut`), unless
+  the visible page is a pushed password-reset or challenge page (`holdsSignOutRebuild`); the app's own
+  Sign out rebuilds every tab itself.
+- Composer pages (thread, new message, comments) end the web view at the top of the keyboard and
+  lay out again whenever it moves; dragging the conversation down dismisses the keyboard with the
+  finger. WebKit's form accessory bar ("‹ › Done", AutoFill) is removed by giving each web view's
+  private `WKContentView` a runtime subclass whose `inputAccessoryView`/`inputAccessoryViewController`
+  return nil (`KeyboardAccessoryRemoval`, private API, acceptable for this sideloaded app; it does
+  nothing if WebKit changes). Page zoom is locked: zoom scales 1, pinch disabled, and a page script
+  from `WebPageFactory` rewrites the viewport to `minimum-scale=1, maximum-scale=1, user-scalable=no`
+  (WebKit resets the zoom range from each document's viewport), which also stops focus zoom on small
+  fields. Vertical scroll indicators are off.
+- JavaScript alerts and confirms open from the window's topmost presenter and answer at once (with
+  the default) when they cannot be shown or disappear unanswered.
+- Web top bars with actions (A2): Bridge.js hides a web top bar whole only when it has nothing besides back and title
+  (or on Home, the inbox and the own-profile bar). A bar with up to four actions (New message "Chat", a thread's call
+  and info buttons, another profile's "…", a settings "Done") is marked `data-native-top-bar="partial"`: its other
+  branches get `data-native-top-bar-hidden` (invisible, layout kept), its actions `data-native-top-bar-action`, and
+  NativeSkin.css makes the bar a transparent strip that only the actions take taps in. An ambiguous bar (no back
+  control found, or more than four actions) is `data-native-top-bar="kept"` and stays visible. Native draws no
+  duplicate buttons for these actions.
 
-Back: interactive pop from the left screen edge only (iOS 26's full-width content swipe is
-off, so it cannot fight carousels or the Stories tray) and a native back chevron in the page
-header. Web `allowsBackForwardNavigationGestures` is off; history is the navigation stack.
+Back: interactive pop by a rightward, mostly horizontal swipe anywhere on a pushed page (iOS 26's
+full-width content swipe, with `PageNavigationController` as its delegate; 2026-12-15), plus the edge
+swipe and a native back chevron in the page header (a second tap within 0.5 s, or during a transition,
+is ignored). The full-width swipe never starts on a tab root (so never on Home's tray), during a
+transition, or on a horizontal `UIScrollView` scrolled past its start; one at its start waits for the
+back swipe to fail. Whether WebKit's internal scroll views are reached for web carousels is a device
+check. Web `allowsBackForwardNavigationGestures` is off; history is the navigation stack.
+
+Header: the page header's hairline is hidden at rest and fades in once the page's main scroll view
+has scrolled. Tapping the status bar scrolls the visible page to the top (only the visible page's
+scroll view has `scrollsToTop`; on Home the tray's scroll views never claim it).
 
 ### 3.3 Home specifics
 
 - Header: native `HomeHeaderView` (wordmark on the left, notifications heart on the right; Messages is a tab, so there is no Messenger icon). It collapses on scroll
-  down and reappears on scroll up by observing the web view's `scrollView.contentOffset`.
+  down and reappears on scroll up by observing the web view's `scrollView.contentOffset` (clamped to the end of the
+  content, so the bottom bounce does not bring it back). It fades out and stops taking taps while an Instagram web
+  dialog is open (`dialogStateDidChange(open:)`, from the `dialogOpen` message), and the offline banner hangs from its
+  bottom edge (`bannerTop`) as it collapses.
 - Stories tray: the Following feed page does not render the tray; today the app overlays a
   separate `storiesWebView` showing the home-variant page's tray with heavy clipping. Keep
   a dedicated stories web view but host it as a proper native component
@@ -205,7 +272,9 @@ header. Web `allowsBackForwardNavigationGestures` is off; history is the navigat
   (§3.2); the container's downward swipe and the viewer's left-edge swipe call Bridge.js
   `window.__instagramTray.closeViewer()`, which clicks Instagram's Close control (else
   `history.back()`), and the page's `storyViewer` closed message dismisses it; closing
-  returns to the tray.
+  returns to the tray. Code outside Home (a notification tap) closes it with
+  `closeStoryViewer(completion:)`, which also dismisses the container and reattaches the tray web view; if the page
+  has not reported the viewer closed 1 s later the tray reloads.
 - Pull-to-refresh: native `UIRefreshControl`. Keep the current hold-until-ready behaviour
   (header, tray and posts settle together) but implement it inside the page controller.
   Implemented in `WebPageViewController` for Home, Profile, Notifications and Messages: on
@@ -221,6 +290,18 @@ header. Web `allowsBackForwardNavigationGestures` is off; history is the navigat
   the feed document (`data-native-stories-row`) is hidden whenever the native tray is active
   (`html[data-native-stories="tray"]`), so there is never a second row (Phase 2: the native app does this; the
   Phase 1 header sliding down under the spinner did not match).
+- Programmatic refresh: `beginProgrammaticRefresh()` (tab re-tap, the foreground refresh after 30+ minutes away)
+  shows the spinner, scrolls to the pulled position over 0.25 s and runs the same path as a released pull
+  (`performRefresh()` → `refreshWillBegin(hold:)`, where Home reloads the tray). An unloaded page wakes instead; a page
+  that is not ready, has failed, is off screen or has no refresh control falls back to `reload()` (skeleton).
+  `reloadWhenNextVisible()` refreshes this way when the page has content. Home's foreground refresh runs in place only
+  when Home is on screen with nothing presented; otherwise Home reloads when next visible, and that reload waits
+  (re-checked every 0.5 s) while the story viewer or anything else is presented over Home. A pull during the settle
+  animation ends its stray spinner; every cancel path ends the spinner. A refresh that fails before the new document
+  commits keeps the previous page readable with no failure view. While refreshing, the snapshot, the skeleton and the
+  unloaded-page placeholder swallow taps, and NativeSkin.css makes the reloading `body` ignore them.
+- Scroll restore: after an unload, Home records its scroll position and, once the woken feed is ready, scrolls further
+  towards it each time the content grows, stopping at the target, after 8 s, on a touch, or on any refresh or reload.
 - Tray placement: `StoriesTrayHost` is a subview of the feed web view's `scrollView` at the
   document position FeedFilter reports for the slot (`storiesSlot`), so it scrolls with
   the posts without per-frame bridge messages. The tray web view keeps a full viewport and
@@ -255,7 +336,12 @@ drop malformed messages).
 | `searchFocus` | `{}` | the Search field gained focus (DEBUG outline trigger only; native ignores it otherwise) |
 | `wordmark` | `{viewBox, paths}` | Instagram wordmark vector captured for the native Home header (stories web view only) |
 | `openControls` | `{}` | user chose the filter settings entry |
+| `dialogOpen` | `{}` | an Instagram `[role="dialog"]` opened (Home and post pages, <= 1 per 2 s); release builds too since 2026-12-15: the page then polls every 0.5 s until none is left, and Home hides its header meanwhile |
 | `inboxState` | `{threads:[{id, unread, name}]}` | inbox page only: thread rows changed (at most once per second, only when the state differs from the last post; <= 50 threads, `name` <= 80 chars); feeds message notifications (§3.7) |
+
+Native buffers up to 64 messages per web view (oldest dropped) that arrive before a receiver registers and
+delivers them in order on the next main-queue turn (2026-12-15: early `ready` messages were lost on cold launch).
+Each page remembers the last `theme` colour it reported and applies it again when it reappears.
 
 Removed (Phase 1): `scroll {y, dy}`. Native observes the web view's
 `scrollView.contentOffset` directly (§3.3), which is synchronous and frame-exact, so a
@@ -280,9 +366,17 @@ Injected at document start in every page web view. Responsibilities:
   ("Open in app", "Use the app"), and the Following/For-you variant switcher when the native
   header provides it.
 - `-webkit-tap-highlight-color: transparent`, `-webkit-touch-callout: none`,
-  `user-select: none` except in inputs/textareas/contenteditable.
+  `user-select: none` except in inputs/textareas/contenteditable and the text of thread messages, comment pages
+  and post-page comment lists, which can be selected and copied. Text fields use `font-size: max(16px, 1em)` outside
+  sign-in pages. Search results, notification and inbox rows get a pressed background; profile and follow buttons
+  dim to 0.6 while pressed.
 - Background colours identical to native surfaces: the page's colour is sampled and sent
-  through `theme`, and native surfaces and the window style follow it. The page's own colour
+  through `theme`, and native surfaces and the window style follow it. In dark mode, outside sign-in pages, the skin
+  sets Instagram's own background variables (`--ig-primary/secondary/elevated-background`) to black and its grey
+  button, separator and stroke variables to 38,38,38, and paints `html`/`body` black (variable names assumed;
+  DOM-NOTES "Dark palette"), so the sample normally reports 0,0,0. Sampling runs at `ready` and on the first DOM change
+  after a route change, each followed by re-samples at 0.3, 1 and 2.5 s, skipping nodes inside `main`, `article` and
+  approved cards (login content excepted); ordinary DOM changes no longer re-sample (2026-12-15). The page's own colour
   scheme (`prefers-color-scheme`) is never derived from that sample: every web view's
   `overrideUserInterfaceStyle` is the app appearance the scene reports (Dark via Info.plist),
   because inheriting the window style made one light sample keep Instagram light (Phase 2
@@ -300,13 +394,18 @@ Injected at document start in every page web view. Responsibilities:
 
 Each kind has a skeleton (feed cards, profile header+grid, search bar+list, inbox rows).
 Show it immediately, hide with a short cross-fade on `ready`, and never let the web view
-show its own spinner during that time. Timeouts and failures: after 20 s, or when the load
+show its own spinner during that time. The skeleton swallows taps. The 20 s load timeout pauses
+while the app is in the background and gets its full 20 s again on return if the page is still not
+ready. Timeouts and failures: after 20 s, or when the load
 fails, show a native failure view worded like Instagram's ("Couldn't refresh feed" on Home,
 "Couldn't load profile" / "Couldn't load …" elsewhere, saying when the device is offline) with
-a blue **Retry** button (Phase 2: replaces "Couldn't load, tap to retry"). While offline a
-"No internet connection" banner slides in under the header, and failed or waiting pages retry
-by themselves on reconnect. Web content process termination reloads the page with the
-skeleton up. Only the top four pages of a stack keep their documents; deeper pages, and pages
+a blue **Retry** button (Phase 2: replaces "Couldn't load, tap to retry"). A pull-to-refresh that
+fails before the new document commits keeps the previous page instead (§3.3). While offline a
+"No internet connection" banner slides in under the header (at `bannerTop`; pages without a header,
+such as Search, move their content down under it), and failed or waiting pages retry
+by themselves on reconnect. Web content process termination unloads an off-screen page behind its
+snapshot (it reloads with its scroll position when shown) and reloads a visible page at once,
+scrolling back to where the reader was. Only the top four pages of a stack keep their documents; deeper pages, and pages
 off screen at a memory warning, unload behind a snapshot and reload when shown.
 
 ### 3.7 Message notifications
@@ -382,6 +481,8 @@ after launch with the app active and post its notifications (a missing baseline 
   `ready-3s`, `refresh-start`, `refresh-loading`, `refresh-end`, `scrolled`) with structure only:
   tags, roles, allowlisted ARIA labels, our data-* names, positions, rects and href shapes; no
   text, URLs or usernames; extra `main` (outline rooted at `main`) and `bars` (nav/header/fixed/sticky subtrees) sections (`hrefShape`, `outlineTree` in Bridge.js, tested in `Tests/outline.test.cjs`).
+  `marks` includes `topBarShown` (a partial or kept web top bar) and a `palette` field records the computed
+  `--ig-primary/secondary/elevated-background` and the body background as numbers only.
   The Search tab adds three captures with the same files and retention: `search-ready` (when
   the page reports ready), `search-ready-3s` (3 s after that) and `search-focus` (1 s after the
   search field gains focus, from the `searchFocus` bridge message). Their `page` also has a
@@ -440,3 +541,24 @@ needs device validation in `docs/DEVICE-CHECKLIST.md`.
 2. **Fidelity (parallel)** — Home feed polish; navigation and transitions; Search and
    Profile tabs; hardening and tests.
 3. **Integration review** — director review, simplification pass, device checklist, PR.
+
+## 7. Decision notes
+
+**Decision (2026-12-15): audit-driven native-feel round (0.6.0, build 16).** Three audits (native feel, web layer,
+Swift) found the remaining gaps to native Instagram; seven packages fixed them (findings F1–F17, A1–A6, B1–B4,
+C1–C12, D1–D10, E1–E5 and the native-feel list). Decisions taken:
+
+- **Pure-black palette:** native and web dark surfaces are #000 with #262626 separators; the skin forces Instagram's
+  background variables to black (§2, §3.5); the saved theme key moved to `theme.background.v2`.
+- **Full-width back swipe:** on pushed pages, yielding to horizontal scrollers not at their start (§3.2 Back).
+- **Private API for the keyboard bar:** a runtime subclass of `WKContentView` removes WebKit's form accessory bar
+  (§3.2), accepted for this sideloaded personal app; it degrades to doing nothing.
+- **Viewport lock:** a page script fixes the scale at 1 and pinch is disabled (§3.2).
+- **Scan throttling:** FeedFilter scans at most every 150 ms on an animation frame (a timer when hidden), stops
+  watching text and image `src`, skips pages that cannot hold posts, and caches per-card facts; Bridge.js throttles
+  banner scans (1 s), backs off the Following-bar search and samples the theme only on ready and route changes.
+- **Partial top bars:** web top bars keep their actions instead of being hidden whole (§3.2), styled from attributes
+  in NativeSkin.css with no inline styles.
+- Also: launch storyboard mirroring the splash and a 3 s splash cap (§3.1); pull-style refresh for re-taps and the
+  foreground refresh (§3.3); no push haptic (§1); Profile username discovery and the native menu sheet (§3.1); the
+  bridge message buffer and per-page theme memory (§3.4); signed-out rebuild of stale tabs (§3.2).

@@ -386,7 +386,7 @@ class WebPageViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
 
     /// `reload()` on a page that has no address yet (the Profile tab waiting for the signed-in username).
     /// Puts the skeleton up and restarts the 20 s timeout, so the wait ends in the failure view and its
-    /// Retry instead of doing nothing. ProfilePageViewController overrides it to retry its own wait.
+    /// Retry instead of doing nothing. ProfilePageViewController overrides it to restart username discovery.
     func reloadWithoutURL() {
         cancelRefresh()
         beginLoading()
@@ -518,8 +518,12 @@ class WebPageViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
         showFailure()
     }
 
+    /// The failure view's title; by default from the route's kind. ProfilePageViewController keeps
+    /// "Couldn't load profile" while its fallback page stands in for the profile.
+    var failureTitle: String { LoadFailureView.title(for: route.kind) }
+
     private func makeFailure() -> LoadFailureView {
-        LoadFailureView(title: LoadFailureView.title(for: route.kind), message: LoadFailureView.message(offline: isOffline),
+        LoadFailureView(title: failureTitle, message: LoadFailureView.message(offline: isOffline),
                         background: Color(uiColor: environment.theme.background),
                         topInset: headerOverlaysContent ? headerHeight : 0) { [weak self] in
             Haptics.selection()

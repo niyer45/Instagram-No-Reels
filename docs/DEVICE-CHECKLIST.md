@@ -1,11 +1,12 @@
-# Device checklist (0.5.0, build 15)
+# Device checklist (0.6.0, build 16)
 
 Everything below could not be verified in the simulator because nobody can sign in to
 Instagram there. Install the Debug build over the previous installation (same team
 and `com.local.following`, so the login persists) and tick each item. Note failures with
 the page, what you did and what you saw; never paste usernames or post content.
 
-The simulator checks used the logged-out pages and `Tests/fixtures/home-feed.html`.
+The simulator checks used the logged-out pages and `Tests/fixtures/home-feed.html`. Items changed by the
+2026-12-15 round are corrected in place; its new items are in "Round of 2026-12-15" at the end.
 
 ## Launch and sign-in
 
@@ -13,14 +14,14 @@ The simulator checks used the logged-out pages and `Tests/fixtures/home-feed.htm
 - [ ] The splash shows only at launch and ends as soon as Home's feed and its Stories tray are ready, cross-fading straight into the feed (or the login page) within a few seconds; no grey skeleton in between, no blank frame, no white flash, no second splash, and no Instagram website splash or spinner.
 - [ ] Warm launches (app killed from the switcher, reopened) reach the feed within about 2-3 s on a good connection.
 - [ ] Signed in, the first page after launch is the Following feed with working links (tapping a profile pushes it); nothing behaves as if the first page were "still loading" (the pre-warmed feed is adopted by Home).
-- [ ] Status bar, Home header and tab bar use Instagram's dark surface with no white or grey flashes on launch, tab switches or pushes.
+- [ ] Status bar, Home header and tab bar use the pure-black dark surface with no white or grey flashes on launch, tab switches or pushes.
 - [ ] On the login page the status bar and tab bar match its grey surface; after signing in everything returns to Instagram dark, and nothing stays light or grey across relaunches.
 - [ ] Sign-in from the Home tab (including "Save your login info?") ends on the Following feed with the native header and Stories tray, not a login page left in the Home tab; Search, Messages and Profile that showed login show their own pages afterwards without a further reset.
 - [ ] Right after signing in (or after Sign out, then sign in), tapping Profile at once shows your profile, not a skeleton that never ends.
 - [ ] On the login and sign-up pages, Terms, Privacy, Data Policy, Locations and "About" links push a page with a back chevron; nothing resets the tabs and you are not treated as signed in.
 - [ ] "Log in with Facebook" on the login page shows a short explanation instead of opening Facebook.
 - [ ] Sign out (with confirmation) returns every tab to Instagram's login; signing in again returns to the Following feed in all tabs.
-- [ ] Visit Search and Profile while signed out, then sign in on Home: Profile shows its native header (username, chevron, "+", menu with Sign out) and Search its caught-up state and Cancel, not a plain page header.
+- [ ] Visit Search and Profile while signed out, then sign in on Home: Profile shows its native header (username, chevron, menu with Sign out) and Search its caught-up state and Cancel, not a plain page header.
 - [ ] Switch between a tab showing the grey `/accounts/login/` page and a tab showing the dark logged-out landing: the status bar and tab bar follow the visible page each time (the page colour is only re-sent when it changes, so a stale colour is possible).
 
 ## Home
@@ -75,21 +76,21 @@ The simulator checks used the logged-out pages and `Tests/fixtures/home-feed.htm
 - [ ] Four tabs: Home, Search, Messages, Profile. No web tab bar is visible on any page (Home, Search, Profile, post, inbox, thread, settings).
 - [ ] Unselected tabs show outline glyphs; the selected one is filled (Home, Messages with the bolt knocked out) or bold (Search).
 - [ ] Tab switches keep each tab's page and scroll position (scroll Home, visit Search and Profile, come back).
-- [ ] Re-tapping the selected tab scrolls to top; again pops pushed pages; again at the root reloads Home, Messages and Profile behind a skeleton. Search does nothing more.
-- [ ] A light haptic (selection tick) on tab changes and on pushes; going back has no haptic.
+- [ ] Re-tapping the selected tab scrolls to top; again pops pushed pages; again at the root refreshes Home, Messages and Profile with the spinner over the current content (no skeleton). Search does nothing more.
+- [ ] A light haptic (selection tick) on tab changes; pushes and going back have no haptic.
 
 ### Pushed pages
 
 - [ ] Tapping a post, profile, comments ("View all … comments"), likes, a followers/following count, a hashtag, a location or a notification row pushes a page with the standard slide, a native back chevron and a title; no instant in-place swaps.
 - [ ] Titles: "Post", "Comments", "Likes", the username on profiles and on followers/following lists, "Notifications", your username on the inbox, the other person's name on a thread, "New message", "Edit profile" (or Instagram's heading) on settings pages, "#tag" on hashtag pages.
-- [ ] A #hashtag or location (caption, search result) pushes a page with a back chevron instead of jumping to the Search tab. Its post grid is hidden by the filter's Search rule (unchanged); note whether that page is still useful.
-- [ ] Interactive swipe-back works on every pushed page, but only from the left screen edge. Swiping horizontally through a post carousel, the Stories tray or profile highlights never pops the page.
+- [ ] A #hashtag or location (caption, search result) pushes a page with a back chevron instead of jumping to the Search tab. Its posts show (Reel tiles hidden, no hole in the grid).
+- [ ] Interactive swipe-back works on every pushed page from the left edge and from a rightward swipe anywhere on the page (full-width back swipe; details under "Round of 2026-12-15").
 - [ ] Open a post or profile from Home, from a profile and from the inbox, then swipe back: the page underneath still shows what it showed before (no copy of the opened page, no reset to the top). If it did reset or reload once, note which page.
 - [ ] Liking, following, opening the comment composer and expanding captions stay in the page (no push).
 - [ ] Profile Posts/Tagged switching stays in the page.
 - [ ] Open a profile's followers list, then swipe back: the profile shows no followers dialog left open underneath (if Instagram opens the list as an in-page dialog while the native push happens).
 - [ ] No blank strip between the native header and the profile header (or any page's content) on pushed pages; on Home the first post sits right under the Stories tray with no gap or overlap.
-- [ ] The web top bar is never visible on any page type.
+- [ ] The web top bar is never visible on any page type, except the action buttons of a partial bar (New message "Chat", thread call/info, another profile's "…", a settings "Done"), which sit in a transparent strip under the native header.
 - [ ] Reels links and the profile Reels tab do nothing, silently (no alert, nothing opens).
 
 ### Messages
@@ -141,10 +142,9 @@ The simulator checks used the logged-out pages and `Tests/fixtures/home-feed.htm
 
 ### Own profile
 
-- [ ] Header: your username in bold on the left with a small down chevron, "+" (New post) and the menu on the right; no web header under it.
+- [ ] Header: your username in bold on the left with a small down chevron and the menu on the right (no "+"); no web header under it.
 - [ ] The chevron opens Instagram's account switcher if Instagram's page has one; otherwise nothing happens (no error).
-- [ ] "+" shows "Creating posts isn't available in this app."
-- [ ] Menu opens an action sheet: Settings and activity (pushes Instagram's settings; note which page `/accounts/edit/` shows and whether `/accounts/settings/` would be the better hub), Content filters (opens the sheet), Sign out (asks to confirm).
+- [ ] Menu opens a native half-height sheet with a grabber: Settings and activity (pushes Instagram's settings; note which page `/accounts/edit/` shows and whether `/accounts/settings/` would be the better hub), Content filters (opens the sheet), Sign out (asks to confirm).
 - [ ] No blank strip between the native Profile header and your profile once the page has loaded and stopped changing.
 - [ ] Pull to refresh holds and settles like Home.
 - [ ] Profile header: 90 pt avatar, counts with bold numbers, bio, Edit profile / Share profile as two equal 32 pt rounded grey buttons.
@@ -205,9 +205,9 @@ its notifications while the app is open.
 ### Foreground refresh
 
 - [ ] Leave the app in the background for under 30 minutes (e.g. 5 minutes), return: every tab shows exactly what it showed, Home at the same scroll position; nothing reloads.
-- [ ] Leave the app in the background for over 30 minutes, return on Home: Home reloads behind its skeleton and shows the top of a fresh feed (other tabs unchanged).
+- [ ] Leave the app in the background for over 30 minutes, return on Home: Home shows the spinner over the old feed, then the top of a fresh feed (other tabs unchanged).
 - [ ] Same, but return while on another tab: that tab is unchanged; Home reloads when you next tap it.
-- [ ] After the app is backgrounded for a long time (web content process killed), returning reloads the page behind its skeleton instead of a blank view.
+- [ ] After the app is backgrounded for a long time (web content process killed), returning reloads the visible page and scrolls it back to where you were; other tabs reload when shown, at their scroll position; never a blank view.
 
 ### Memory
 
@@ -216,3 +216,96 @@ its notifications while the app is open.
 - [ ] With Home scrolled down, visit other tabs and use other heavy apps until iOS warns about memory (or use Xcode's Debug → Simulate Memory Warning on device): returning to Home reloads it near the previous scroll position where the reloaded feed is long enough; Search and Messages reload their pages.
 - [ ] After such a memory warning, Search still hides the keyboard when you drag its results.
 - [ ] With a link open in the Safari sheet, trigger a memory warning, then close Safari: the page underneath comes back from its snapshot and reloads (it was off screen), never blank.
+
+## Round of 2026-12-15
+
+Items from the 2026-12-15 fix round (0.6.0, build 16). Debug captures named here are in `Library/Caches`.
+
+### Launch and appearance
+
+- [ ] Cold launch (delete and reinstall, or restart the phone first, because iOS caches launch screens): the logo and branding are on screen from the first frame and do not jump when the splash takes over.
+- [ ] On a slow network the splash is gone within about 3 s, with Home's skeleton after it.
+- [ ] Cold launch from a message-notification tap: the splash ends as soon as Messages is shown.
+- [ ] Cold launch: Home becomes ready reliably (early bridge messages are buffered, not lost).
+- [ ] Native bars are pure black with #262626 hairlines, with no visible seam against the page; Instagram's pages are black too outside sign-in, and the sign-in page keeps its grey surface.
+- [ ] The DEBUG outline's `palette` field shows 0,0,0 for the backgrounds on a signed-in page.
+- [ ] The native bar colour does not flicker while scrolling any page.
+- [ ] Popping back from a page with a different surface colour restores the right native bar colour.
+- [ ] Tab glyphs and the profile avatar do not dim while pressed; glyph colour and centring are unchanged in light and dark.
+
+### Tab bar and refresh
+
+- [ ] Re-tapping Home, Profile or Messages at the top shows the spinner over the existing content (on Home 60 pt plus the header height below the top, in the gap under the header), with no skeleton; Home's Stories tray refreshes too.
+- [ ] Returning after 30+ minutes with Home on screen shows the spinner over the old feed; returning on another tab leaves it, and Home refreshes when next shown.
+- [ ] Re-tapping a tab or the back chevron during a push does not corrupt the stack.
+- [ ] Tapping the status bar scrolls the visible page to the top on each tab, under a pushed page, after closing a modal, and on Home with the tray showing (also after opening and closing a story). If it does nothing on Home, note it (the feed's carousels are scroll views too).
+
+### Home
+
+- [ ] Scroll to the end of the feed and bounce: the header stays hidden.
+- [ ] Go offline with the header collapsed, half-collapsed and snapping: the "No internet connection" banner sits right under the header with no gap.
+- [ ] Open a web dialog on Home (share sheet, post "…" menu): the header fades out, the dialog starts below where the header was, and its Close can be tapped; the header returns when the dialog closes.
+- [ ] Open a story, background the app for over 30 minutes, return: the viewer still shows the story; Home reloads within about 0.5 s of closing the viewer.
+- [ ] Scroll Home deep, push pages or trigger a memory warning so Home unloads, then return: Home comes back near the old position within 8 s, and touching the feed during that stops the restore.
+- [ ] Scroll position on Home is kept after a tap that pushes a page.
+- [ ] The caught-up card sits before the first post older than two days; "View older posts" keeps the card in place and removes only its button.
+- [ ] The Following feed is unchanged after Instagram rewrites the address to `/` (same filtering, same tray).
+- [ ] Scrolling the feed and typing in composers stay smooth.
+
+### Pull to refresh
+
+- [ ] Pull to refresh offline: the feed stays, with only the banner (no failure view).
+- [ ] Pull again during the settle animation: no stuck spinner, and later pulls still work.
+- [ ] Tapping during the refresh hold or the skeleton does nothing.
+- [ ] Return from 20+ s in the background while a page is loading: no flash of "Couldn't load".
+
+### Navigation and back swipe
+
+- [ ] On a pushed post, a right swipe mid-screen goes back. A carousel past its first image scrolls back instead; at its first image a right swipe goes back.
+- [ ] Profile highlights on a pushed profile keep their horizontal swipe.
+- [ ] Tab roots and Home's Stories tray never trigger a back swipe.
+- [ ] Double-tapping the Home heart, the compose button or a link pushes one page; double-tapping the header back button pops one page.
+- [ ] An overlay post dialog that routes gives a single push.
+- [ ] "Go to post" in a "…" menu: after swiping back, the menu is closed and the page did not go back in history.
+- [ ] No haptic on push.
+
+### Messages and keyboard
+
+- [ ] Thread, New message and comments: the composer sits on the keyboard and follows it down when the conversation is dragged.
+- [ ] New message, then pick a person: Back from the thread returns to the inbox.
+- [ ] A notification tap while the story viewer, Safari, the Content filters sheet or an alert is up closes it and shows the thread; the Stories tray shows rings afterwards, not a story.
+- [ ] No "‹ › Done"/AutoFill bar above the keyboard on the search field, DM composer, comment box or login fields; the keyboard and AutoFill passwords still work.
+- [ ] Focusing the comment box, DM composer or search field does not zoom; pinch does nothing; no vertical scroll indicator.
+- [ ] Message text can be selected and copied without fighting Instagram's long-press menu.
+- [ ] The comment composer is visible on `/p/<code>/` and `/p/<code>/comments/`.
+- [ ] Inbox and notification rows and search results show a pressed background.
+
+### Partial web top bars
+
+- [ ] On `/direct/new/`, a thread (with and without a story ring), another profile and `/accounts/edit/`, "Chat", the call/info buttons, "…" and "Done" show and can be tapped; capture the outline's `bars` section on each.
+
+### Search and pushed content
+
+- [ ] With the offline banner showing, the Search field stays visible.
+- [ ] Hashtag and location pages show their posts.
+
+### Profile
+
+- [ ] Fresh sign-in with no cached username: Profile shows the skeleton, then your profile within about 10 s; note whether `/accounts/edit/` redirects to Accounts Center (then it times out to "Couldn't load profile").
+- [ ] Retry on that failure view and a tab re-tap both start discovery again.
+- [ ] After switching accounts, the Profile tab and its header show the new account.
+- [ ] Menu sheet: half height, grabber, rows work, Sign out asks for confirmation.
+- [ ] Counts show as columns (number above label); Follow/Message buttons form one row, including when each sits in its own wrapper.
+- [ ] A Reel in the profile grid leaves no hole.
+- [ ] Profile and follow buttons dim while pressed.
+- [ ] "Add account" on your own profile does not flip the page to login content or sign you out.
+
+### Sign-in and session
+
+- [ ] Settings → Change password → "Forgot password?" pushes with a Back chevron, does not sign out and does not clear the message-notification baseline.
+- [ ] Log out from Instagram's own Settings page (pushed): every tab returns to Instagram's login as its root (no login page left pushed over Settings); signing in again returns to the Following feed.
+
+### Robustness
+
+- [ ] A JavaScript alert or confirm on a page behind the Content filters sheet does not crash.
+- [ ] The header hairline on pushed pages appears only after scrolling.

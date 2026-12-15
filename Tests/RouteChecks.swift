@@ -120,5 +120,15 @@ enum RouteChecks {
         check(SessionEvidence.rebuildsAfterSignIn(root: route("/"), isLoginContent: false, tabKind: .profile), "A tab showing another tab's page rebuilds")
         check(!SessionEvidence.rebuildsAfterSignIn(root: route("/accounts/activity/"), isLoginContent: true, tabKind: .activity), "A tab on its own page is kept")
         check(!SessionEvidence.rebuildsAfterSignIn(root: route("/"), isLoginContent: false, tabKind: .home), "A signed-in Home is kept")
+        check(SessionEvidence.rebuildsAfterSignOut(stackDepth: 2, rootReady: true, rootIsLoginContent: false), "Sign out rebuilds a stack with pushed pages")
+        check(SessionEvidence.rebuildsAfterSignOut(stackDepth: 1, rootReady: true, rootIsLoginContent: false), "Sign out rebuilds a stale signed-in root")
+        check(!SessionEvidence.rebuildsAfterSignOut(stackDepth: 1, rootReady: false, rootIsLoginContent: false), "Sign out keeps a root still loading")
+        check(!SessionEvidence.rebuildsAfterSignOut(stackDepth: 1, rootReady: true, rootIsLoginContent: true), "Sign out keeps a login root")
+        check(!SessionEvidence.holdsSignOutRebuild(topPath: "/accounts/login/", pushed: true), "A pushed login page (logout) does not hold the rebuild")
+        check(!SessionEvidence.holdsSignOutRebuild(topPath: "/accounts/logout/", pushed: true), "A pushed logout page does not hold the rebuild")
+        check(SessionEvidence.holdsSignOutRebuild(topPath: "/accounts/password/reset/", pushed: true), "A pushed password reset holds the rebuild")
+        check(SessionEvidence.holdsSignOutRebuild(topPath: "/challenge/abc/", pushed: true), "A pushed challenge holds the rebuild")
+        check(!SessionEvidence.holdsSignOutRebuild(topPath: "/accounts/password/reset/", pushed: false), "A root page never holds the rebuild")
+        check(!SessionEvidence.holdsSignOutRebuild(topPath: "/accounts/edit/", pushed: true), "A pushed settings page does not hold the rebuild")
     }
 }

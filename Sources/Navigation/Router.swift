@@ -219,9 +219,29 @@ final class Router {
             guard let self else { return }
             let previous = self.lastSession
             self.lastSession = session
-            guard previous == .signedOut, session == .signedIn else { return }
             // Not from inside the bridge callback that produced the evidence: that page may be rebuilt.
-            DispatchQueue.main.async { [weak self] in self?.rebuildTabsAfterSignIn() }
+            if previous == .signedOut, session == .signedIn {
+                DispatchQueue.main.async { [weak self] in self?.rebuildTabsAfterSignIn() }
+            } else if previous == .signedIn, session == .signedOut {
+                DispatchQueue.main.async { [weak self] in self?.rebuildTabsAfterSignOut() }
+            }
+        }
+    }
+
+    /// A known session was seen signed out (Instagram's logout from a pushed Settings page, which pushes the login
+    /// page there): tabs with pushed pages or stale signed-in roots get fresh root pages, which load their login
+    /// content. Held while the visible page is a pushed password-reset or challenge page (`holdsSignOutRebuild`). The
+    /// app's own Sign out already rebuilt every tab (`resetTabs`), so its fresh, not-yet-ready roots are kept.
+    private func rebuildTabsAfterSignOut() {
+        guard let shell, let environment, environment.account.session == .signedOut else { return }
+        let visible = shell.selectedNavigation.viewControllers
+        if let top = visible.last as? WebPageViewController,
+           SessionEvidence.holdsSignOutRebuild(topPath: top.url?.path ?? "", pushed: visible.count > 1) { return }
+        for (tab, navigation) in shell.navigations {
+            guard let root = navigation.viewControllers.first as? WebPageViewController,
+                  SessionEvidence.rebuildsAfterSignOut(stackDepth: navigation.viewControllers.count, rootReady: root.isReady,
+                                                       rootIsLoginContent: root.isLoginContent) else { continue }
+            navigation.setViewControllers([makePage(tab.rootURL(account: environment.account), placement: .tabRoot(tab), environment: environment)], animated: false)
         }
     }
 

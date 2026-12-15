@@ -130,4 +130,19 @@ enum SessionEvidence {
     static func rebuildsAfterSignIn(root: Route, isLoginContent: Bool, tabKind: RouteKind) -> Bool {
         root.kind == .login || root.kind != tabKind || (isLoginContent && root.kind == .home)
     }
+
+    /// Whether a tab must be rebuilt once a known session is seen signed out: it has pushed pages (a login page pushed
+    /// over Settings by Instagram's logout among them) or its root shows signed-in content that is now stale. A root
+    /// that is not ready yet, or already shows login content, loads its own login page anyway.
+    static func rebuildsAfterSignOut(stackDepth: Int, rootReady: Bool, rootIsLoginContent: Bool) -> Bool {
+        stackDepth > 1 || (rootReady && !rootIsLoginContent)
+    }
+
+    /// Whether the visible page holds the sign-out rebuild back: a pushed sign-in flow page other than the login or
+    /// logout page itself (password reset, challenge, two-factor) is weak evidence of a logout and the user is in it.
+    static func holdsSignOutRebuild(topPath: String, pushed: Bool) -> Bool {
+        guard pushed, Route(path: topPath).kind == .login else { return false }
+        let path = topPath.lowercased()
+        return !(path.hasPrefix("/accounts/login") || path.hasPrefix("/accounts/logout"))
+    }
 }

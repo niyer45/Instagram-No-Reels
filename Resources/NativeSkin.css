@@ -324,9 +324,11 @@ html[data-native-page="inbox"] a[href*="/direct/t/"]:active { background-color: 
   border-radius: 4px !important;
 }
 /* Follow / Following / Message buttons (activity rows and profiles): native 32 px rounded 8 px. Display is not forced, so
-   Instagram can still hide a button. Profile buttons are styled only in a row of at least two of them (below). */
+   Instagram can still hide a button. Profile buttons are styled only in a row of at least two of them: direct siblings,
+   or buttons in their own wrappers under a row Bridge.js marks data-native-profile-button-row. */
 html[data-native-page="activity"] [data-native-follow-button],
-html[data-native-page="profile"] :has(> [data-native-profile-button] ~ [data-native-profile-button]) > [data-native-profile-button] {
+html[data-native-page="profile"] :has(> [data-native-profile-button] ~ [data-native-profile-button]) > [data-native-profile-button],
+html[data-native-page="profile"] [data-native-profile-button-row] [data-native-profile-button] {
   height: 32px !important;
   min-height: 32px !important;
   box-sizing: border-box !important;
@@ -341,11 +343,14 @@ html[data-native-page="profile"] :has(> [data-native-profile-button] ~ [data-nat
   white-space: nowrap;
 }
 html[data-native-page="activity"] [data-native-follow-button="primary"],
-html[data-native-page="profile"] :has(> [data-native-profile-button] ~ [data-native-profile-button]) > [data-native-profile-button="primary"] { background: var(--native-primary-button) !important; color: #fff !important; }
+html[data-native-page="profile"] :has(> [data-native-profile-button] ~ [data-native-profile-button]) > [data-native-profile-button="primary"],
+html[data-native-page="profile"] [data-native-profile-button-row] [data-native-profile-button="primary"] { background: var(--native-primary-button) !important; color: #fff !important; }
 html[data-native-page="activity"] [data-native-follow-button="secondary"],
-html[data-native-page="profile"] :has(> [data-native-profile-button] ~ [data-native-profile-button]) > [data-native-profile-button="secondary"] { background: var(--native-secondary-button) !important; color: inherit !important; }
+html[data-native-page="profile"] :has(> [data-native-profile-button] ~ [data-native-profile-button]) > [data-native-profile-button="secondary"],
+html[data-native-page="profile"] [data-native-profile-button-row] [data-native-profile-button="secondary"] { background: var(--native-secondary-button) !important; color: inherit !important; }
 html[data-native-page="activity"] [data-native-follow-button] > *,
-html[data-native-page="profile"] :has(> [data-native-profile-button] ~ [data-native-profile-button]) > [data-native-profile-button] > * { background: transparent !important; color: inherit !important; }
+html[data-native-page="profile"] :has(> [data-native-profile-button] ~ [data-native-profile-button]) > [data-native-profile-button] > *,
+html[data-native-page="profile"] [data-native-profile-button-row] [data-native-profile-button] > * { background: transparent !important; color: inherit !important; }
 /* Pressed: buttons dim like native. */
 html[data-native-page="activity"] [data-native-follow-button]:active,
 html[data-native-page="profile"] [data-native-profile-button]:active { opacity: 0.6 !important; }
@@ -379,6 +384,7 @@ html[data-native-page="profile"] [data-native-profile-count] span > span {
 html[data-native-page="profile"] ul:has(> li [data-native-profile-count]) { border-top: 0 !important; border-bottom: 0 !important; }
 /* Equal widths only where every child of the row is a profile button (a long username in the row is never squeezed). */
 html[data-native-page="profile"] :has(> [data-native-profile-button] ~ [data-native-profile-button]):not(:has(> :not([data-native-profile-button]))) > [data-native-profile-button] { flex: 1 1 0 !important; min-width: 0 !important; }
+html[data-native-page="profile"] [data-native-profile-button-row] > * { flex: 1 1 0 !important; min-width: 0 !important; }
 [data-native-profile-tabs] {
   display: flex !important;
   align-items: stretch !important;
