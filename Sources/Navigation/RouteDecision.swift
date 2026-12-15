@@ -55,6 +55,30 @@ enum Presentation: Equatable {
         case .profile, .post, .comments, .likes, .activity, .settings, .other: self = .push
         }
     }
+
+    /// The presentation once the starting page is known. A login route replaces a tab's root only from a tab root (or
+    /// from no page, e.g. Sign in from Content filters) or once the session is already known to be lost; from a pushed
+    /// page while signed in (Settings -> Change password -> "Forgot password?") it pushes like any other page.
+    func resolved(fromPushedPage: Bool, signedOut: Bool) -> Presentation {
+        self == .replaceRoot && fromPushedPage && !signedOut ? .push : self
+    }
+}
+
+/// How a pushed page joins a stack whose top page shows `top` (nil when the top is not a page). Pure, so the Router's
+/// duplicate and composer rules are checked without UIKit.
+enum StackStep: String, Equatable {
+    /// Push on top; replace the top page; do nothing (the same page is already on top: a double tap or a link that
+    /// both clicks and calls `pushState`).
+    case push, replaceTop, skip
+
+    /// `topQuery` and `targetQuery` are the URL queries: they tell `other` pages with one path apart (keyword results).
+    static func step(top: Route?, topQuery: String?, target: Route, targetQuery: String?) -> StackStep {
+        guard let top else { return .push }
+        if top == target, target.kind != .other || (topQuery ?? "") == (targetQuery ?? "") { return .skip }
+        // A thread opened from the new-message composer takes the composer's place, so Back returns to the inbox.
+        if top.identity == "/direct/new/", target.kind == .thread { return .replaceTop }
+        return .push
+    }
 }
 
 /// What happens to a URL outside Instagram's two official hosts: web links the user tapped open in Safari View

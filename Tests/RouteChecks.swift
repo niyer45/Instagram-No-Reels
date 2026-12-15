@@ -40,6 +40,11 @@ enum RouteChecks {
         check(!Route(path: "/create/story/").dismissesBySwipe && Route(path: "/stories/alice/1/").dismissesBySwipe, "The story composer ignores the swipe-down dismissal; the story viewer keeps it")
         check(Route(path: "/p/ABC/") == Route(path: "/alice/p/ABC/") && Route(path: "/p/ABC/") != Route(path: "/p/DEF/"), "A post page is recognised by its code, so closing a composer over it does not push a second copy")
         check(Presentation(kind: .login) == .replaceRoot, "Login replaces the root")
+        let login = Presentation(route: Route(path: "/accounts/password/reset/"))
+        check(login.resolved(fromPushedPage: true, signedOut: false) == .push, "A login link from a pushed page while signed in pushes (Forgot password)")
+        check(login.resolved(fromPushedPage: false, signedOut: false) == .replaceRoot && login.resolved(fromPushedPage: true, signedOut: true) == .replaceRoot, "Login replaces the root from a tab root, or once the session is lost")
+        check(Presentation.push.resolved(fromPushedPage: true, signedOut: true) == .push && Presentation.messagesPush.resolved(fromPushedPage: false, signedOut: false) == .messagesPush, "Only login presentations are resolved")
+        stackSteps(check)
         check(Presentation(kind: .blocked) == .block, "Reels routes are blocked")
         for kind in [RouteKind.profile, .post, .comments, .likes, .activity, .settings, .other] {
             check(Presentation(kind: kind) == .push, "Content page \(kind) pushes")
@@ -56,6 +61,23 @@ enum RouteChecks {
         check(["/direct/inbox/", "/alice/", "/p/ABC/", "/accounts/activity/"].allSatisfy { !Route(path: $0).hidesTabBar }, "Other pages keep the tab bar")
         externalLinks(check)
         sessionEvidence(check)
+    }
+
+    private static func stackSteps(_ check: (Bool, String) -> Void) {
+        func step(_ top: String?, _ target: String, topQuery: String? = nil, query: String? = nil) -> StackStep {
+            StackStep.step(top: top.map { Route(path: $0) }, topQuery: topQuery, target: Route(path: target), targetQuery: query)
+        }
+        check(step("/", "/accounts/activity/") == .push && step(nil, "/alice/") == .push, "A new page pushes")
+        for path in ["/accounts/activity/", "/alice/", "/p/ABC/", "/direct/t/1/", "/direct/new/", "/explore/tags/cats/"] {
+            check(step(path, path) == .skip, "The same page already on top is not pushed again: \(path)")
+        }
+        check(step("/notifications/", "/accounts/activity/") == .skip, "Notifications on top is not pushed again through its other path")
+        check(step("/p/ABC/", "/alice/p/ABC/", topQuery: nil, query: "igsh=x") == .skip, "A post on top is the same post whatever its link's query")
+        check(step("/explore/search/keyword/", "/explore/search/keyword/", topQuery: "q=cats", query: "q=dogs") == .push, "Keyword results for another term push")
+        check(step("/explore/search/keyword/", "/explore/search/keyword/", topQuery: "q=cats", query: "q=cats") == .skip, "Keyword results for the same term do not")
+        check(step("/p/ABC/", "/p/DEF/") == .push && step("/direct/t/1/", "/direct/t/2/") == .push, "Another post or thread pushes")
+        check(step("/direct/new/", "/direct/t/1/") == .replaceTop, "A thread opened from the composer replaces it")
+        check(step("/direct/new/", "/alice/") == .push && step("/direct/requests/", "/direct/t/1/") == .push, "Only the composer is replaced, and only by a thread")
     }
 
     private static func externalLinks(_ check: (Bool, String) -> Void) {

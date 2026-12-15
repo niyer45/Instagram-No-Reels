@@ -4,7 +4,8 @@ import Combine
 import SafariServices
 
 /// Performs navigations natively: URL -> Route -> Presentation (push, full-screen modal,
-/// tab switch, root replacement for login, or block). Every page hands off here when
+/// tab switch, root replacement for login from a tab root or after session loss, or block). A push while a transition
+/// runs, or of the page already on top, is dropped. Every page hands off here when
 /// Bridge.js or the navigation delegate decides a navigation leaves the current page.
 /// Links outside Instagram open in Safari View Controller; Reels and app redirects are dropped silently.
 @MainActor
@@ -45,7 +46,10 @@ final class Router {
             }
             return
         }
-        switch presentation {
+        // Whether the session is signed out is decided by evidence from login content (the page's `ready`/`status`),
+        // never by this navigation.
+        let fromPushedPage = page?.placement == .pushed
+        switch presentation.resolved(fromPushedPage: fromPushedPage, signedOut: environment.account.session == .signedOut) {
         case .block:
             report(.blockReels, url: url, from: page)
         case .homeTab:
@@ -55,30 +59,48 @@ final class Router {
         case .messagesTab:
             shell.select(.messages, popToRoot: true)
         case .messagesPush:
-            let next = makePage(url, placement: .pushed, environment: environment)
             if let navigation = page?.navigationController as? PageNavigationController, navigation.tabItem == .messages {
-                navigation.pushViewController(next, animated: true)
+                place(url, route: route, on: navigation, environment: environment)
             } else {
-                // Switch without an animated pop: a pop and a push in flight on one stack corrupt it.
                 shell.select(.messages, popToRoot: false)
                 let navigation = shell.selectedNavigation
+                guard navigation.transitionCoordinator == nil else { return }
+                // The thread is already open: switching to it is enough.
+                if Self.step(on: navigation, url: url, route: route) == .skip { return }
+                // Switch without an animated pop: a pop and a push in flight on one stack corrupt it.
                 if navigation.viewControllers.count > 1 { navigation.popToRootViewController(animated: false) }
-                navigation.pushViewController(next, animated: true)
+                place(url, route: route, on: navigation, environment: environment)
             }
-            Haptics.push()
         case .push:
             let navigation = (page?.navigationController as? PageNavigationController) ?? shell.selectedNavigation
-            navigation.pushViewController(makePage(url, placement: .pushed, environment: environment), animated: true)
-            Haptics.push()
+            place(url, route: route, on: navigation, environment: environment)
         case .fullScreen:
             let modal = ModalContainerController(content: makePage(url, placement: .modal, environment: environment))
             modal.allowsSwipeDismiss = route.dismissesBySwipe
             shell.topmostPresenter.present(modal, animated: true)
         case .replaceRoot:
-            environment.account.markSignedOut()
             let navigation = (page?.navigationController as? PageNavigationController) ?? shell.selectedNavigation
             navigation.setViewControllers([makePage(url, placement: .tabRoot(navigation.tabItem), environment: environment)], animated: false)
         }
+    }
+
+    /// Pushes a page for `url` on `navigation`, unless a transition is running there or the same page is already on top
+    /// (double taps, a link that both clicks and calls `pushState`); a thread opened from the composer replaces it.
+    private func place(_ url: URL, route: Route, on navigation: PageNavigationController, environment: AppEnvironment) {
+        guard navigation.transitionCoordinator == nil else { return }
+        switch Self.step(on: navigation, url: url, route: route) {
+        case .skip:
+            return
+        case .replaceTop where navigation.viewControllers.count > 1:
+            navigation.replaceTop(with: makePage(url, placement: .pushed, environment: environment))
+        case .replaceTop, .push:
+            navigation.pushViewController(makePage(url, placement: .pushed, environment: environment), animated: true)
+        }
+    }
+
+    private static func step(on navigation: PageNavigationController, url: URL, route: Route) -> StackStep {
+        let top = navigation.topViewController as? WebPageViewController
+        return StackStep.step(top: top?.route, topQuery: top?.url?.query, target: route, targetQuery: url.query)
     }
 
     /// Builds the page for `url`. Callers pass the environment they already hold, so there is no
@@ -114,10 +136,36 @@ final class Router {
     func openMessages(thread: String?) {
         let thread = thread.flatMap { InboxThread.isValidID($0) ? $0 : nil }
         guard shell != nil else { pendingMessages = PendingMessages(thread: thread); return }
-        if let thread, let url = URL(string: "https://www.instagram.com/direct/t/\(thread)/") {
-            open(url, from: nil)
+        // Anything presented (the story viewer, a full-screen page, Safari, the Content filters sheet, an alert) is
+        // closed first; otherwise the thread would be pushed out of sight underneath it.
+        dismissPresented { [weak self] in
+            guard let self else { return }
+            if let thread, let url = URL(string: "https://www.instagram.com/direct/t/\(thread)/") {
+                self.open(url, from: nil)
+            } else {
+                self.shell?.select(.messages, popToRoot: true)
+            }
+        }
+    }
+
+    /// Dismisses whatever the shell presents, then runs `completion`. The story viewer closes through Home, which puts the
+    /// tray's web view back (dismissing it directly would leave the tray empty).
+    private func dismissPresented(then completion: @escaping () -> Void) {
+        guard let shell, shell.presentedViewController != nil else { completion(); return }
+        let dismissRest = { [weak shell] in
+            guard let shell, let presented = shell.presentedViewController else { completion(); return }
+            if presented.isBeingDismissed {
+                // A dismissal already in flight (e.g. a swipe-down that just ended): continue once it has finished.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { completion() }
+                return
+            }
+            shell.dismiss(animated: true, completion: completion)
+        }
+        // Home calls the completion at once when its viewer is not open.
+        if let home = shell.homePage {
+            home.closeStoryViewer(completion: dismissRest)
         } else {
-            shell?.select(.messages, popToRoot: true)
+            dismissRest()
         }
     }
 

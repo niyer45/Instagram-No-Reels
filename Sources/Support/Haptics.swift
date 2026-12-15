@@ -1,6 +1,7 @@
 import UIKit
 
-/// Light haptics used by the shell: selection ticks on tab changes, a light tap on pushes.
+/// Light haptics used by the shell: selection ticks on tab changes. `push()` is kept but has no call site: native
+/// Instagram gives no haptic on a push.
 @MainActor
 enum Haptics {
     private static let selectionGenerator = UISelectionFeedbackGenerator()

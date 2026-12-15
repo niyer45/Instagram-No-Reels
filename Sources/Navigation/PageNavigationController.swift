@@ -1,9 +1,11 @@
 import UIKit
 
-/// A tab's navigation stack. The system bar stays hidden (pages draw native headers). Back is the interactive
-/// screen-edge pop only: iOS 26's full-width content swipe is turned off because it would fight horizontal carousels
-/// and the Stories tray inside web pages. Pages that are full-height (message threads) hide the shell's tab bar while
-/// they are in the stack, and the bar leaves and returns with the page that slides, like `hidesBottomBarWhenPushed`.
+/// A tab's navigation stack. The system bar stays hidden (pages draw native headers). Back is the interactive pop:
+/// from the screen edge, and on iOS 26 a right swipe anywhere on a pushed page (the full-width content swipe), like the
+/// native app. Neither runs on a tab root (Home's root keeps the Stories tray's swipe). A pan that starts on a
+/// horizontal scroller (a carousel, profile highlights) that is not at its first item stays with the scroller.
+/// Pages that are full-height (message threads) hide the shell's tab bar while they are in the stack, and the bar
+/// leaves and returns with the page that slides, like `hidesBottomBarWhenPushed`.
 final class PageNavigationController: UINavigationController, UIGestureRecognizerDelegate, UINavigationControllerDelegate {
     let tabItem: TabItem
     private var tabBarHidden = false
@@ -23,7 +25,15 @@ final class PageNavigationController: UINavigationController, UIGestureRecognize
     override func viewDidLoad() {
         super.viewDidLoad()
         interactivePopGestureRecognizer?.delegate = self
-        if #available(iOS 26.0, *) { interactiveContentPopGestureRecognizer?.isEnabled = false }
+        if #available(iOS 26.0, *), let contentPop = interactiveContentPopGestureRecognizer {
+            contentPop.isEnabled = true
+            contentPop.delegate = self
+        }
+    }
+
+    private var contentPopGesture: UIGestureRecognizer? {
+        if #available(iOS 26.0, *) { return interactiveContentPopGestureRecognizer }
+        return nil
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -43,15 +53,72 @@ final class PageNavigationController: UINavigationController, UIGestureRecognize
         super.pushViewController(viewController, animated: animated)
     }
 
+    /// Replaces the top page with `viewController` (a thread opened from the new-message composer), animated like a push.
+    func replaceTop(with viewController: UIViewController) {
+        guard transitionCoordinator == nil else { return }
+        let stack = Array(viewControllers.dropLast())
+        if Self.hidesTabBar(viewController) || stack.contains(where: Self.hidesTabBar) {
+            viewController.additionalSafeAreaInsets.bottom = -additionalSafeAreaInsets.bottom
+        }
+        setViewControllers(stack + [viewController], animated: true)
+    }
+
+    // A pop requested while a transition runs (a tab re-tap or the back chevron during a push or a back swipe) is
+    // dropped: two transitions in flight on one stack corrupt it.
+    @discardableResult
+    override func popViewController(animated: Bool) -> UIViewController? {
+        guard transitionCoordinator == nil else { return nil }
+        return super.popViewController(animated: animated)
+    }
+
+    @discardableResult
+    override func popToRootViewController(animated: Bool) -> [UIViewController]? {
+        guard transitionCoordinator == nil else { return nil }
+        return super.popToRootViewController(animated: animated)
+    }
+
     // MARK: Gestures
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        viewControllers.count > 1 && transitionCoordinator == nil
+        guard viewControllers.count > 1, transitionCoordinator == nil else { return false }
+        guard let contentPop = contentPopGesture, gestureRecognizer === contentPop else { return true }
+        // The content swipe is a rightward, mostly horizontal pan that does not start on a scroller that can still
+        // scroll back towards its start.
+        if let pan = gestureRecognizer as? UIPanGestureRecognizer {
+            let velocity = pan.velocity(in: view)
+            guard velocity.x > 0, velocity.x > abs(velocity.y) else { return false }
+        }
+        let point = gestureRecognizer.location(in: view)
+        guard let hit = view.hitTest(point, with: nil) else { return true }
+        var candidate: UIView? = hit
+        while let current = candidate, current !== view {
+            if let scrollView = current as? UIScrollView, Self.canScrollBack(scrollView) { return false }
+            candidate = current.superview
+        }
+        return true
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
-        // The edge swipe wins over the web view's own pans (it fails at once for touches away from the edge).
-        gestureRecognizer === interactivePopGestureRecognizer
+        // At its first item a horizontal scroller waits for the content swipe, so a right swipe there goes back (it
+        // bounces otherwise); further in, the swipe never began (above) and the scroller keeps the pan.
+        guard let contentPop = contentPopGesture, gestureRecognizer === contentPop,
+              let scrollView = other.view as? UIScrollView, other === scrollView.panGestureRecognizer else { return false }
+        return Self.scrollsHorizontally(scrollView) && !Self.canScrollBack(scrollView)
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        // A back swipe never runs together with the page's own pans.
+        false
+    }
+
+    private static func scrollsHorizontally(_ scrollView: UIScrollView) -> Bool {
+        let inset = scrollView.adjustedContentInset
+        return scrollView.isScrollEnabled && scrollView.contentSize.width + inset.left + inset.right > scrollView.bounds.width + 1
+    }
+
+    /// Whether a horizontal scroller is past its first position (a right swipe would scroll it back).
+    private static func canScrollBack(_ scrollView: UIScrollView) -> Bool {
+        scrollsHorizontally(scrollView) && scrollView.contentOffset.x > -scrollView.adjustedContentInset.left + 1
     }
 
     // MARK: Tab bar visibility
