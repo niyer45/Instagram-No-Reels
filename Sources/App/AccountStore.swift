@@ -53,6 +53,24 @@ final class AccountStore: ObservableObject {
         }
     }
 
+    /// A username learned without an avatar (the Profile tab's fallback discovery on the signed-in
+    /// Edit profile page). Invalid handles are ignored. A different account's cached avatar is dropped
+    /// so the tab icon never shows another account; the next `avatar` message restores one.
+    func update(username raw: String) {
+        guard let name = FollowingImport.username(raw) else { return }
+        markSignedIn()
+        guard username != name else { return }
+        if username != nil {
+            avatarTask?.cancel()
+            avatar = nil
+            avatarURL = nil
+            defaults.removeObject(forKey: Self.avatarKey)
+            if let file = avatarFile { try? FileManager.default.removeItem(at: file) }
+        }
+        username = name
+        defaults.set(name, forKey: Self.usernameKey)
+    }
+
     func markSignedIn() { if session != .signedIn { session = .signedIn } }
     func markSignedOut() { if session != .signedOut { session = .signedOut } }
 

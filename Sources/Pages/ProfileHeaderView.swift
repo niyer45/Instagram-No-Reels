@@ -1,15 +1,14 @@
 import UIKit
 
 /// Native header of the own-profile tab, laid out like Instagram's: the username in bold on the
-/// left with a down chevron (account switcher), and the New post "+" and menu glyphs on the right.
+/// left with a down chevron (account switcher), and the menu glyph on the right. There is no New
+/// post "+": this app does not create posts, and native Instagram never shows a dead control.
 final class ProfileHeaderView: UIView {
     static let height: CGFloat = 44
 
     private let switcher = UIButton(type: .system)
-    private let createButton = UIButton(type: .system)
     let menuButton = UIButton(type: .system)
     var onSwitchAccount: (() -> Void)?
-    var onCreate: (() -> Void)?
     var onMenu: (() -> Void)?
 
     override init(frame: CGRect) {
@@ -25,14 +24,11 @@ final class ProfileHeaderView: UIView {
         switcher.contentHorizontalAlignment = .leading
         switcher.accessibilityHint = "Switch accounts"
         switcher.addAction(UIAction { [weak self] _ in self?.onSwitchAccount?() }, for: .touchUpInside)
-        for (button, glyph, label) in [(createButton, Glyph.newPost, "New post"), (menuButton, Glyph.menu, "Options")] {
-            button.setImage(glyph.image(pointSize: 24), for: .normal)
-            button.tintColor = .label
-            button.accessibilityLabel = label
-        }
-        createButton.addAction(UIAction { [weak self] _ in self?.onCreate?() }, for: .touchUpInside)
+        menuButton.setImage(Glyph.menu.image(pointSize: 24), for: .normal)
+        menuButton.tintColor = .label
+        menuButton.accessibilityLabel = "Options"
         menuButton.addAction(UIAction { [weak self] _ in self?.onMenu?() }, for: .touchUpInside)
-        for view in [switcher, createButton, menuButton] {
+        for view in [switcher, menuButton] {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
         }
@@ -40,17 +36,13 @@ final class ProfileHeaderView: UIView {
             switcher.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
             switcher.centerYAnchor.constraint(equalTo: centerYAnchor),
             switcher.heightAnchor.constraint(equalToConstant: 44),
-            switcher.trailingAnchor.constraint(lessThanOrEqualTo: createButton.leadingAnchor, constant: -8),
+            switcher.trailingAnchor.constraint(lessThanOrEqualTo: menuButton.leadingAnchor, constant: -8),
             menuButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
             menuButton.centerYAnchor.constraint(equalTo: centerYAnchor),
             menuButton.widthAnchor.constraint(equalToConstant: 44),
             menuButton.heightAnchor.constraint(equalToConstant: 44),
-            createButton.trailingAnchor.constraint(equalTo: menuButton.leadingAnchor, constant: -2),
-            createButton.centerYAnchor.constraint(equalTo: centerYAnchor),
-            createButton.widthAnchor.constraint(equalToConstant: 44),
-            createButton.heightAnchor.constraint(equalToConstant: 44),
         ])
-        accessibilityElements = [switcher, createButton, menuButton]
+        accessibilityElements = [switcher, menuButton]
     }
 
     @available(*, unavailable)

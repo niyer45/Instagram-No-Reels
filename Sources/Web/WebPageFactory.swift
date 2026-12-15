@@ -2,7 +2,8 @@ import WebKit
 import Combine
 
 /// Creates every WKWebView with the shared configuration (default persistent data store,
-/// inline media, no link previews or back/forward gestures), installs its user scripts and
+/// inline media, no link previews or back/forward gestures, no scroll indicators, zoom locked,
+/// no keyboard accessory bar), installs its user scripts and
 /// registers it with the bridge. Keeps a weak registry so policy changes reach live pages.
 /// At launch it also pre-warms Home's web view (`prewarm`), which Home's page then adopts.
 @MainActor
@@ -45,7 +46,7 @@ final class WebPageFactory {
         #endif
         let controller = WKUserContentController()
         controller.add(bridge, name: WebBridge.handlerName)
-        for script in UserScripts.scripts(boot: boot, policy: following.policy) { controller.addUserScript(script) }
+        for script in scripts(boot) { controller.addUserScript(script) }
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .default()
         configuration.userContentController = controller
@@ -54,6 +55,8 @@ final class WebPageFactory {
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
         configuration.dataDetectorTypes = []
+        // Honour the viewport's scale limits (the zoom lock below relies on them).
+        configuration.ignoresViewportScaleLimits = false
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.allowsBackForwardNavigationGestures = false
         webView.allowsLinkPreview = false
@@ -64,6 +67,14 @@ final class WebPageFactory {
         webView.scrollView.backgroundColor = theme.background
         webView.scrollView.contentInsetAdjustmentBehavior = .never
         webView.scrollView.keyboardDismissMode = .interactive
+        // Native Instagram shows no scroll indicators and never zooms. WebKit re-derives the zoom range
+        // from the page's viewport on every document, so the viewport lock script keeps it at 1.
+        webView.scrollView.showsVerticalScrollIndicator = false
+        webView.scrollView.minimumZoomScale = 1
+        webView.scrollView.maximumZoomScale = 1
+        webView.scrollView.pinchGestureRecognizer?.isEnabled = false
+        // No "‹ › Done" / AutoFill bar above the keyboard (pages, the Stories tray, the inbox probe).
+        KeyboardAccessoryRemoval.install(on: webView)
         #if DEBUG
         webView.isInspectable = true
         #endif
@@ -98,8 +109,19 @@ final class WebPageFactory {
     private func install(_ boot: UserScripts.Boot, in webView: WKWebView) {
         let controller = webView.configuration.userContentController
         controller.removeAllUserScripts()
-        for script in UserScripts.scripts(boot: boot, policy: following.policy) { controller.addUserScript(script) }
+        for script in scripts(boot) { controller.addUserScript(script) }
     }
+
+    private func scripts(_ boot: UserScripts.Boot) -> [WKUserScript] {
+        UserScripts.scripts(boot: boot, policy: following.policy) + [Self.viewportLock]
+    }
+
+    /// Locks page zoom: adds `maximum-scale=1, user-scalable=no` to the page's viewport (keeping its other
+    /// directives, creating the tag if missing), so WebKit gives the scroll view a fixed scale of 1 and no
+    /// pinch zoom, including the zoom on focusing a small text field.
+    private static let viewportLock = WKUserScript(source: """
+        (function(){try{var m=document.querySelector('meta[name="viewport"]');if(!m){m=document.createElement('meta');m.name='viewport';m.content='width=device-width, initial-scale=1';(document.head||document.documentElement).appendChild(m);}var parts=(m.content||'').split(',').map(function(p){return p.trim();}).filter(function(p){return p&&!/^(maximum-scale|minimum-scale|user-scalable)\\s*=/i.test(p);});parts.push('minimum-scale=1','maximum-scale=1','user-scalable=no');var next=parts.join(', ');if(m.content!==next)m.content=next;}catch(_){}})();
+        """, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
 
     // MARK: Launch pre-warm
 
