@@ -68,6 +68,14 @@ test('an overlay dialog Instagram opened around a cancelled push is undone with 
  // The same page tapped again a second later is a new push.
  p.clock.t+=1000;p.history.pushState({entry:2},'','/p/XYZ/');assert.equal(urls(p).length,2);
 });
+test('the same page tapped again within a second (back swipe, then the same link) is pushed again',()=>{
+ const p=page('/p/ABC/',withMain((body,api)=>{api.link=h('a',{href:'/bob/'});body.appendChild(api.link);}));
+ p.touch(p.link);p.click(p.link);
+ p.clock.t+=600;p.touch(p.link);p.click(p.link);
+ assert.deepEqual(urls(p),['https://www.instagram.com/bob/','https://www.instagram.com/bob/']);
+ // Without a new touch (a script repeating the push) it is still dropped.
+ p.history.pushState({},'','/bob/');assert.equal(urls(p).length,2);
+});
 test('Home is not re-rendered for our own inserted nodes or feed scrolling between the touch and the cancel',()=>{
  const p=page('/',(body,api)=>{const first=h('div',{},[h('header'),h('article')]);api.first=first;api.main=h('main',{},[first]);body.appendChild(api.main);},{search:'?variant=following'});
  p.touch(p.main);

@@ -320,7 +320,9 @@ for(const name of ['pushState','replaceState']){const original=history[name];his
   restoreAfterCancel();return;}
  const result=original.apply(this,args);afterRouteChange();return result;};}
 window.addEventListener('popstate',afterRouteChange);
-for(const type of ['pointerdown','touchstart'])window.addEventListener(type,event=>{touchSignature=routeSignature();touchAt=now();touchDialog=outerDialog(event&&event.target);},{capture:true,passive:true});
+// A new touch is a new intent: the same page tapped again (after a back swipe, say) is never taken for Instagram's repeated
+// push. Duplicate taps are dropped natively (Router: same page on top, or a push in flight).
+for(const type of ['pointerdown','touchstart'])window.addEventListener(type,event=>{touchSignature=routeSignature();touchAt=now();touchDialog=outerDialog(event&&event.target);lastNavURL='';},{capture:true,passive:true});
 // Links are decided in the window's capturing phase, before any Instagram handler (React listens on its root) can route.
 window.addEventListener('click',event=>{
  if(event.defaultPrevented||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
