@@ -1,7 +1,9 @@
 import UIKit
 
 /// Native header for non-Home pages: optional back chevron, centred title, optional trailing
-/// buttons, and a hairline bottom border. Replaces Instagram's web top bar.
+/// buttons, and a hairline bottom border that, as on native Instagram, is hidden at rest and
+/// shows only once the page's content has scrolled (`setHairlineVisible`). Replaces
+/// Instagram's web top bar.
 final class PageHeaderView: UIView {
     static let height: CGFloat = 44
 
@@ -9,6 +11,9 @@ final class PageHeaderView: UIView {
     private let titleLabel = UILabel()
     private let trailingStack = UIStackView()
     private let hairline = UIView()
+    private var hairlineVisible = false
+    /// When the back button last fired: a double tap must not pop twice.
+    private var lastBack = Date.distantPast
     var onBack: (() -> Void)?
 
     init(showsBack: Bool) {
@@ -17,7 +22,8 @@ final class PageHeaderView: UIView {
         backButton.tintColor = .label
         backButton.accessibilityLabel = "Back"
         backButton.isHidden = !showsBack
-        backButton.addAction(UIAction { [weak self] _ in self?.onBack?() }, for: .touchUpInside)
+        backButton.addAction(UIAction { [weak self] _ in self?.backTapped() }, for: .touchUpInside)
+        hairline.alpha = 0
         titleLabel.font = .systemFont(ofSize: 17, weight: .bold)
         titleLabel.textColor = .label
         titleLabel.textAlignment = .center
@@ -70,6 +76,23 @@ final class PageHeaderView: UIView {
     func apply(background: UIColor, hairline color: UIColor) {
         backgroundColor = background
         hairline.backgroundColor = color
+    }
+
+    /// Shows the bottom hairline once the content under the header has scrolled; hides it at rest.
+    func setHairlineVisible(_ visible: Bool) {
+        guard visible != hairlineVisible else { return }
+        hairlineVisible = visible
+        UIView.animate(withDuration: 0.15, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+            self.hairline.alpha = visible ? 1 : 0
+        }
+    }
+
+    /// Ignores a second tap within 0.5 s (the owner also refuses to pop during a transition).
+    private func backTapped() {
+        let now = Date()
+        guard now.timeIntervalSince(lastBack) > 0.5 else { return }
+        lastBack = now
+        onBack?()
     }
 
     /// A header icon button with a glyph and accessibility label.

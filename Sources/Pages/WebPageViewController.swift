@@ -60,6 +60,18 @@ class WebPageViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
     private var reloadWhenVisible = false
     private var hasCommitted = false
     private var rewroteHomeVariant = false
+    /// The load timeout was stopped when the app went to the background; it restarts on return.
+    private var timeoutPausedInBackground = false
+    /// This page's last reported surface colour, applied again whenever the page comes on screen.
+    private var lastThemeRGB: [Double]?
+    /// The current document reported a signed-in `ready`; later login signals off login routes are ignored.
+    private var signedInReady = false
+    /// Instagram has a `[role="dialog"]` open in this page (Bridge.js `dialogOpen`, polled until it closes).
+    private(set) var isDialogOpen = false
+    private var dialogPoll: Timer?
+    private var offsetObservation: NSKeyValueObservation?
+    /// Zero-size view tied to the keyboard layout guide, so a keyboard move always lays the page out again.
+    private let keyboardTracker = UIView()
     var cancellables = Set<AnyCancellable>()
 
     /// What an unloaded page needs to come back.
@@ -73,6 +85,8 @@ class WebPageViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
     /// True from the reload of a refresh until the reveal is sent: the reloading document is kept invisible
     /// (`UserScripts.Boot.refreshing`) behind the snapshot of the previous feed.
     private var refreshHidesDocument = false
+    /// Whether the page was ready when the current refresh began (a refresh that fails keeps that document).
+    private var readyBeforeRefresh = false
     /// Bumped whenever a pending settle must not run (new refresh, settle started, cancel).
     private var refreshGeneration = 0
 
@@ -98,6 +112,20 @@ class WebPageViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
     var isFullScreen: Bool { placement == .modal }
     var supportsRefresh: Bool { [.home, .profile, .activity, .inbox].contains(route.kind) && placement != .modal }
     var storiesSlot: Bool { false }
+
+    /// Where the "No internet connection" banner's top edge sits when shown (read on every layout pass).
+    /// Home overrides it to follow its collapsing header, and asks for a layout as the header moves.
+    var bannerTop: CGFloat { (isFullScreen ? 0 : view.safeAreaInsets.top) + headerHeight }
+
+    /// Pages with no header of their own (Search, root pages over login content) move their
+    /// content down under the banner instead of letting it cover the top of the page (Search's field).
+    private var bannerInsetsContent: Bool { !isFullScreen && !headerOverlaysContent && headerHeight == 0 }
+
+    /// Pages whose composer is Instagram's fixed bottom bar (threads, New message, comments): the web
+    /// view ends at the top of the keyboard, so the composer sits on it and follows it down.
+    private var tracksKeyboard: Bool {
+        placement != .modal && !isLoginContent && (route.kind == .thread || route.kind == .comments || route.identity == "/direct/new/")
+    }
 
     var currentBoot: UserScripts.Boot {
         UserScripts.Boot(role: .page,
@@ -143,6 +171,22 @@ class WebPageViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
         // controllers of tabs the shell has detached.
         NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)
             .sink { [weak self] _ in self?.hibernate() }.store(in: &cancellables)
+        // A suspended app's timer would fire the moment it returns; the load gets its full time again instead.
+        NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)
+            .sink { [weak self] _ in self?.pauseTimeout() }.store(in: &cancellables)
+        NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)
+            .sink { [weak self] _ in self?.resumeTimeout() }.store(in: &cancellables)
+        // Any keyboard move updates this constraint, which lays the page out again (`tracksKeyboard`).
+        keyboardTracker.isUserInteractionEnabled = false
+        keyboardTracker.isHidden = true
+        keyboardTracker.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(keyboardTracker)
+        NSLayoutConstraint.activate([
+            keyboardTracker.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            keyboardTracker.widthAnchor.constraint(equalToConstant: 0),
+            keyboardTracker.heightAnchor.constraint(equalToConstant: 0),
+            keyboardTracker.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
+        ])
     }
 
     /// Wires the web view into the page: delegates, bottom of the view stack, native refresh control.
@@ -156,6 +200,15 @@ class WebPageViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
             webView.scrollView.refreshControl = refresh
             webView.scrollView.panGestureRecognizer.addTarget(self, action: #selector(scrollPanChanged(_:)))
         }
+        // The header hairline shows only once the content has scrolled.
+        offsetObservation = webView.scrollView.observe(\.contentOffset, options: [.new]) { [weak self] scrollView, _ in
+            MainActor.assumeIsolated { self?.updateHairline(scrollView) }
+        }
+    }
+
+    private func updateHairline(_ scrollView: UIScrollView) {
+        guard let header = pageHeader else { return }
+        header.setHairlineVisible(scrollView.contentOffset.y + scrollView.adjustedContentInset.top > 0.5)
     }
 
     private func startInitialLoad() {
@@ -189,12 +242,21 @@ class WebPageViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
     func layoutPage() {
         let bounds = view.bounds
         let top = isFullScreen ? 0 : view.safeAreaInsets.top
-        let bottom = isFullScreen ? bounds.maxY : bounds.maxY - view.safeAreaInsets.bottom
+        var bottom = isFullScreen ? bounds.maxY : bounds.maxY - view.safeAreaInsets.bottom
+        if tracksKeyboard {
+            // The guide's top is the safe-area bottom while the keyboard is down.
+            bottom = min(bottom, view.keyboardLayoutGuide.layoutFrame.minY)
+        }
         statusBarBackdrop.frame = CGRect(x: 0, y: 0, width: bounds.width, height: top)
-        let headerSpace = headerOverlaysContent ? 0 : headerHeight
+        var headerSpace = headerOverlaysContent ? 0 : headerHeight
+        if bannerInsetsContent, offlineBanner != nil, bannerShown { headerSpace += OfflineBanner.height }
         contentFrame = CGRect(x: 0, y: top + headerSpace, width: bounds.width, height: max(bottom - top - headerSpace, 0))
         // An unloaded page has released its web view; do not create one just to lay it out.
         webViewStorage?.frame = contentFrame
+        // Dragging the conversation down takes the keyboard (and the composer on it) down with the finger.
+        if tracksKeyboard, let scrollView = webViewStorage?.scrollView, scrollView.keyboardDismissMode == .none {
+            scrollView.keyboardDismissMode = .interactive
+        }
         pageHeader?.frame = CGRect(x: 0, y: top, width: bounds.width, height: PageHeaderView.height)
         pageHeader?.isHidden = headerHeight == 0
         for overlay in [skeletonCover, failureHost?.view, placeholder] { overlay?.frame = contentFrame }
@@ -230,16 +292,24 @@ class WebPageViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
             header = PageHeaderView(showsBack: false)
             header.setTrailing([composeButton()])
         case .tabRoot(.profile):
+            // ProfilePageViewController draws its own header; this is only a fallback.
             header = PageHeaderView(showsBack: false)
-            header.setTrailing([profileMenuButton()])
         case .pushed:
             header = PageHeaderView(showsBack: true)
-            header.onBack = { [weak self] in self?.navigationController?.popViewController(animated: true) }
+            header.onBack = { [weak self] in self?.popFromHeader() }
             if route.kind == .inbox { header.setTrailing([composeButton()]) }
         }
         pageHeader = header
         view.addSubview(header)
         updateTitle()
+        if let scrollView = webViewStorage?.scrollView { updateHairline(scrollView) }
+    }
+
+    /// The header's back button: pops only this page, and never while a push or pop is running.
+    private func popFromHeader() {
+        guard let navigation = navigationController, navigation.topViewController === self,
+              navigation.transitionCoordinator == nil else { return }
+        navigation.popViewController(animated: true)
     }
 
     /// The inbox's "New message" button: opens the composer through the Router.
@@ -250,40 +320,25 @@ class WebPageViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
         }
     }
 
-    private func profileMenuButton() -> UIButton {
-        let button = UIButton(type: .system)
-        button.setImage(Glyph.menu.image(pointSize: 24), for: .normal)
-        button.tintColor = .label
-        button.accessibilityLabel = "Options"
-        button.showsMenuAsPrimaryAction = true
-        button.menu = UIMenu(children: [
-            UIAction(title: "Settings", image: UIImage(systemName: "gearshape")) { [weak self] _ in
-                guard let self, let url = URL(string: "https://www.instagram.com/accounts/edit/") else { return }
-                self.environment.router.open(url, from: self)
-            },
-            UIAction(title: "Content filters", image: UIImage(systemName: "line.3.horizontal.decrease.circle")) { [weak self] _ in
-                self?.environment.router.presentSettings()
-            },
-        ])
-        return button
-    }
-
     /// Native titles come from the route table (`Route.title`, fixture-checked); the page's own heading is used for
     /// threads, settings and other pages.
     func updateTitle() { updateTitle(ownUsername: environment.account.username) }
 
     /// `ownUsername` is passed explicitly so a `$username` subscriber can use the emitted value (the store's property
-    /// changes after @Published fires).
+    /// changes after @Published fires). Never creates a web view (an unloaded page has released its own).
     private func updateTitle(ownUsername: String?) {
         guard let header = pageHeader else { return }
-        header.title = route.title(query: (webView.url ?? url)?.query ?? "", webTitle: webTitle, ownUsername: ownUsername)
+        header.title = route.title(query: (webViewStorage?.url ?? url)?.query ?? "", webTitle: webTitle, ownUsername: ownUsername)
     }
 
-    /// Re-evaluates header visibility and web layout after the page kind changes.
+    /// Re-evaluates header visibility and web layout after the page kind changes. An unloaded page only
+    /// updates its native chrome; its next web view is made with the current boot values.
     func chromeDidChange() {
-        environment.webFactory.update(currentBoot, for: webView)
-        let boot = currentBoot
-        webView.evaluateJavaScript("window.__instagram&&window.__instagram.layout({headerHeight:\(Double(boot.headerHeight)),hideChrome:\(boot.hideChrome)})", completionHandler: nil)
+        if let web = webViewStorage {
+            environment.webFactory.update(currentBoot, for: web)
+            let boot = currentBoot
+            web.evaluateJavaScript("window.__instagram&&window.__instagram.layout({headerHeight:\(Double(boot.headerHeight)),hideChrome:\(boot.hideChrome)})", completionHandler: nil)
+        }
         updateTitle()
         view.setNeedsLayout()
     }
@@ -295,6 +350,7 @@ class WebPageViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
         route = Route(url: url)
         hasCommitted = false
         rewroteHomeVariant = false
+        signedInReady = false
         beginLoading()
         #if DEBUG
         if placement == .tabRoot(.home) { Diagnostics.launchMark("home-load") }
@@ -322,15 +378,52 @@ class WebPageViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
     /// Reloads with the skeleton up (tab re-tap, retry, Content filters reload, reconnect).
     func reload() {
         if hibernation != nil { wake(restoringScroll: false); return }
-        guard let url = webView.url ?? url else { return }
+        guard let url = webView.url ?? url else { reloadWithoutURL(); return }
         cancelRefresh()
         beginLoading()
         if webView.url == nil { webView.load(URLRequest(url: url)) } else { webView.reload() }
     }
 
-    /// Reloads now if on screen, otherwise the next time the page appears (foreground refresh).
+    /// `reload()` on a page that has no address yet (the Profile tab waiting for the signed-in username).
+    /// Puts the skeleton up and restarts the 20 s timeout, so the wait ends in the failure view and its
+    /// Retry instead of doing nothing. ProfilePageViewController overrides it to retry its own wait.
+    func reloadWithoutURL() {
+        cancelRefresh()
+        beginLoading()
+    }
+
+    /// Refreshes the way a pull does, without the skeleton: the spinner shows at the top, the current
+    /// content stays up as a snapshot until the new document is ready (tab re-tap, return after an absence).
+    /// Falls back to `reload()` when the page has no refresh control or nothing worth keeping on screen
+    /// (not ready, failed, off screen). A page unloaded to save memory wakes the way `reload()` wakes it.
+    /// Subclasses that refresh more than the document hook `refreshWillBegin(hold:)`, which runs for
+    /// every refresh, pulled or programmatic.
+    func beginProgrammaticRefresh() {
+        if hibernation != nil { wake(restoringScroll: false); return }
+        guard refreshPhase == .idle, isReady, failureHost == nil, viewIfLoaded?.window != nil,
+              let web = webViewStorage, let refresh = web.scrollView.refreshControl else {
+            if refreshPhase == .idle { reload() }
+            return
+        }
+        let scrollView = web.scrollView
+        // The pulled distance a real pull holds: the spinner's height, plus an overlaying header (Home), whose
+        // spinner shows in the gap below it.
+        let hold = max(refresh.frame.height, 60) + (headerOverlaysContent ? headerHeight : 0)
+        refreshPhase = .waitingForRelease
+        refresh.beginRefreshing()
+        UIView.animate(withDuration: 0.25, delay: 0, options: [.curveEaseOut, .beginFromCurrentState]) {
+            // As the Home demo's "pull" step does; `performRefresh` reads the hold back from this offset.
+            scrollView.setContentOffset(CGPoint(x: 0, y: -hold), animated: false)
+        } completion: { [weak self] _ in
+            // One more frame so the snapshot sees the pulled layout (as with a real drag).
+            DispatchQueue.main.async { self?.performRefresh() }
+        }
+    }
+
+    /// Refreshes now if on screen, otherwise the next time the page appears (foreground refresh). A page with
+    /// content refreshes pull-style (`beginProgrammaticRefresh`); one without reloads behind the skeleton.
     func reloadWhenNextVisible() {
-        if viewIfLoaded?.window != nil { reload() } else { reloadWhenVisible = true }
+        if viewIfLoaded?.window != nil { beginProgrammaticRefresh() } else { reloadWhenVisible = true }
     }
 
     private func beginLoading() {
@@ -386,7 +479,8 @@ class WebPageViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
             cover = UIView()
         }
         cover.backgroundColor = environment.theme.background
-        cover.isUserInteractionEnabled = false
+        // Swallows taps: the half-loaded document underneath must not receive them.
+        cover.isUserInteractionEnabled = true
         cover.frame = contentFrame
         if let webView = webViewStorage { view.insertSubview(cover, aboveSubview: webView) } else { view.insertSubview(cover, at: 0) }
         skeletonHost?.didMove(toParent: self)
@@ -394,8 +488,22 @@ class WebPageViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
         if let header = pageHeader { view.bringSubviewToFront(header) }
     }
 
+    private func pauseTimeout() {
+        guard let timer = timeoutTimer, timer.isValid else { return }
+        timer.invalidate()
+        timeoutTimer = nil
+        timeoutPausedInBackground = true
+    }
+
+    private func resumeTimeout() {
+        guard timeoutPausedInBackground else { return }
+        timeoutPausedInBackground = false
+        if !isReady { startTimeout() }
+    }
+
     private func startTimeout() {
         timeoutTimer?.invalidate()
+        timeoutPausedInBackground = false
         guard hibernation == nil else { return }
         timeoutTimer = Timer.scheduledTimer(withTimeInterval: 20, repeats: false) { [weak self] _ in
             Task { @MainActor in self?.loadTimedOut() }
@@ -451,14 +559,24 @@ class WebPageViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
         if hibernation != nil {
             wake(restoringScroll: !reloadWhenVisible)
             reloadWhenVisible = false
-        } else if reloadWhenVisible {
+        } else if reloadWhenVisible, !isReady || failureHost != nil {
+            // Nothing worth keeping on screen: reload behind the skeleton now. A page with content
+            // refreshes pull-style once it is on screen (viewDidAppear).
             reloadWhenVisible = false
             reload()
         }
+        // Only the page on screen answers a status-bar tap (iOS ignores it when two scroll views claim it).
+        webViewStorage?.scrollView.scrollsToTop = true
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        // Bridge.js does not re-send an unchanged colour, so the page's own colour is applied again here.
+        if let lastThemeRGB { environment.theme.update(rgb: lastThemeRGB) }
+        if reloadWhenVisible {
+            reloadWhenVisible = false
+            beginProgrammaticRefresh()
+        }
         messagesSeen()
         // Stack cap: only the top `liveStackDepth` pages of this stack keep their documents.
         guard let stack = navigationController?.viewControllers, stack.last === self, stack.count > Self.liveStackDepth else { return }
@@ -467,6 +585,7 @@ class WebPageViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        webViewStorage?.scrollView.scrollsToTop = false
         if !isMovingFromParent, !isBeingDismissed { captureCoverSnapshot() }
     }
 
@@ -485,6 +604,8 @@ class WebPageViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
     private func tearDown() {
         timeoutTimer?.invalidate()
         timeoutTimer = nil
+        dialogPoll?.invalidate()
+        dialogPoll = nil
         webViewStorage?.stopLoading()
     }
 
@@ -506,14 +627,24 @@ class WebPageViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
     /// last snapshot (or its skeleton) in place; it reloads when the page appears again, restoring
     /// the scroll position where the new document is long enough. Releases the web view, or for
     /// pages that must keep it (`releasesWebViewWhenUnloaded`), loads a blank document into it.
-    func hibernate() {
+    func hibernate() { unload() }
+
+    /// Set only around the `hibernate()` call that follows a web content process termination: the
+    /// offset read when the process ended (the scroll view may be reset while unloading).
+    private var terminationOffset: CGPoint?
+
+    /// `hibernate`, reporting whether the page was unloaded.
+    @discardableResult
+    private func unload() -> Bool {
         guard isViewLoaded, hibernation == nil, viewIfLoaded?.window == nil, placement != .modal,
-              let current = webView.url ?? url, current.scheme == "https" else { return }
-        hibernation = Hibernation(url: current, offset: webView.scrollView.contentOffset)
+              let current = webViewStorage?.url ?? url, current.scheme == "https" else { return false }
+        hibernation = Hibernation(url: current, offset: terminationOffset ?? webView.scrollView.contentOffset)
         inboxThreads = nil
         timeoutTimer?.invalidate()
+        timeoutPausedInBackground = false
         cancelRefresh()
         hideFailure()
+        setDialogOpen(false)
         isReady = false
         webView.accessibilityElementsHidden = true
         showPlaceholder()
@@ -536,6 +667,7 @@ class WebPageViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
             Diagnostics.record("live-web-views", ["count": factory.liveWebViewCount])
         }
         #endif
+        return true
     }
 
     var isHibernating: Bool { hibernation != nil }
@@ -569,7 +701,8 @@ class WebPageViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
         image.contentMode = .scaleAspectFill
         image.clipsToBounds = true
         image.backgroundColor = environment.theme.background
-        image.isUserInteractionEnabled = false
+        // Swallows taps meant for the picture: the reloading document underneath must not receive them.
+        image.isUserInteractionEnabled = true
         image.isAccessibilityElement = true
         image.accessibilityLabel = "Loading"
         image.frame = contentFrame
@@ -617,23 +750,28 @@ class WebPageViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
             view.setNeedsLayout()
             view.layoutIfNeeded()
             bannerShown = true
-            UIView.animate(withDuration: 0.25, delay: 0, options: [.curveEaseOut]) { self.layoutBanner() }
+            UIView.animate(withDuration: 0.25, delay: 0, options: [.curveEaseOut]) {
+                // Pages without a header move their content down with the banner (`bannerInsetsContent`).
+                if self.bannerInsetsContent { self.view.setNeedsLayout(); self.view.layoutIfNeeded() } else { self.layoutBanner() }
+            }
             if viewIfLoaded?.window != nil {
                 UIAccessibility.post(notification: .announcement, argument: OfflineBanner.text)
             }
         } else if !visible, let banner = offlineBanner {
             offlineBanner = nil
+            let insets = bannerInsetsContent
             UIView.animate(withDuration: 0.25, delay: 0, options: [.curveEaseIn], animations: {
                 banner.frame.origin.y -= OfflineBanner.height
+                if insets { self.view.setNeedsLayout(); self.view.layoutIfNeeded() }
             }, completion: { _ in banner.removeFromSuperview() })
         }
     }
 
-    /// The banner sits under the page's header (or the status bar), above content and overlays,
-    /// and slides out from behind the header.
+    /// The banner sits under the page's header (or the status bar) at `bannerTop`, above content and
+    /// overlays, and slides out from behind the header.
     private func layoutBanner() {
         guard let banner = offlineBanner else { return }
-        let top = (isFullScreen ? 0 : view.safeAreaInsets.top) + headerHeight
+        let top = bannerTop
         banner.frame = CGRect(x: 0, y: bannerShown ? top : top - OfflineBanner.height, width: view.bounds.width, height: OfflineBanner.height)
         view.bringSubviewToFront(banner)
         if let header = pageHeader { view.bringSubviewToFront(header) }
@@ -653,7 +791,17 @@ class WebPageViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
     // MARK: Pull-to-refresh, held until the new document is ready
 
     @objc private func refreshTriggered() {
-        guard refreshPhase == .idle else { return }
+        guard refreshPhase == .idle else {
+            // A pull during the settle animation: the control has begun refreshing, but no refresh will run
+            // for it, so it must end or the spinner (and its inset) stays for the session.
+            if refreshPhase == .settling {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.refreshPhase != .waitingForRelease, !self.isRefreshingDocument else { return }
+                    self.webViewStorage?.scrollView.refreshControl?.endRefreshing()
+                }
+            }
+            return
+        }
         refreshPhase = .waitingForRelease
         if !webView.scrollView.isDragging { performRefresh() }
     }
@@ -663,19 +811,27 @@ class WebPageViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
         DispatchQueue.main.async { [weak self] in self?.performRefresh() }
     }
 
+    private var isRefreshingDocument: Bool {
+        if case .reloading = refreshPhase { return true }
+        return false
+    }
+
+    /// Starts the held refresh (a released pull, or `beginProgrammaticRefresh`); calls `refreshWillBegin(hold:)`.
     private func performRefresh() {
         guard refreshPhase == .waitingForRelease else { return }
         let hold = max(-webView.scrollView.contentOffset.y, 0)
         let region = CGRect(x: 0, y: hold, width: webView.bounds.width, height: max(webView.bounds.height - hold, 1))
         if let snapshot = webView.resizableSnapshotView(from: region, afterScreenUpdates: false, withCapInsets: .zero) {
             snapshot.frame = region.offsetBy(dx: webView.frame.minX, dy: webView.frame.minY)
-            snapshot.isUserInteractionEnabled = false
+            // Swallows taps: the reloading document underneath is invisible but would still receive them.
+            snapshot.isUserInteractionEnabled = true
             view.insertSubview(snapshot, aboveSubview: webView)
             refreshSnapshot = snapshot
         }
         refreshPhase = .reloading(hold: hold)
         refreshGeneration += 1
         refreshHidesDocument = true
+        readyBeforeRefresh = isReady
         refreshWillBegin(hold: hold)
         isReady = false
         startTimeout()
@@ -710,6 +866,9 @@ class WebPageViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
     private func settleRefresh(hold: CGFloat, generation: Int) {
         guard generation == refreshGeneration, refreshPhase == .settling else { return }
         refreshGeneration += 1
+        // A cancel (or a cancel then a new refresh) during the animation bumps the generation: the completion
+        // must then leave the phase and the hooks alone.
+        let settleGeneration = refreshGeneration
         UIView.performWithoutAnimation {
             webView.scrollView.refreshControl?.endRefreshing()
             webView.scrollView.setContentOffset(.zero, animated: false)
@@ -723,6 +882,7 @@ class WebPageViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
             UIView.animate(withDuration: 0.15, animations: { snapshot?.alpha = 0 }, completion: { _ in
                 snapshot?.removeFromSuperview()
                 if self.refreshSnapshot === snapshot { self.refreshSnapshot = nil }
+                guard self.refreshGeneration == settleGeneration, self.refreshPhase == .settling else { return }
                 self.refreshPhase = .idle
                 self.refreshDidFinish()
             })
@@ -730,11 +890,12 @@ class WebPageViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
     }
 
     private func cancelRefresh() {
+        // Also clears a spinner left refreshing with no refresh behind it (a pull during the settle).
+        webViewStorage?.scrollView.refreshControl?.endRefreshing()
         guard refreshPhase != .idle else { return }
         refreshGeneration += 1
         let wasHiding = refreshHidesDocument
         refreshHidesDocument = false
-        webViewStorage?.scrollView.refreshControl?.endRefreshing()
         refreshSnapshot?.removeFromSuperview()
         refreshSnapshot = nil
         refreshPhase = .idle
@@ -861,15 +1022,30 @@ class WebPageViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
         case .navigate(let target):
             environment.router.open(target, from: self)
         case .ready(let readyKind):
-            if readyKind == .login { setLoginContent(true); environment.account.markSignedOut() }
-            environment.router.page(self, didBecomeReady: readyKind)
+            if readyKind == .login {
+                if !ignoresLoginSignal {
+                    setLoginContent(true)
+                    environment.account.markSignedOut()
+                }
+            } else {
+                // Signed-in content: a kind only a session gets, or any content while the session is known signed in.
+                if !isLoginContent, SessionEvidence.signsIn(ready: readyKind, route: route) || environment.account.session == .signedIn {
+                    signedInReady = true
+                }
+                environment.router.page(self, didBecomeReady: readyKind)
+            }
             markReady()
         case .status(let status):
+            // After a signed-in ready, a login status off a login route is a false signal (an "Add account"
+            // password dialog, a login link): it must not turn the page into login content or sign out.
+            if status.state == .login, ignoresLoginSignal { return }
             setLoginContent(route.kind == .login || status.state == .login)
             if status.state == .login { environment.account.markSignedOut() }
             statusDidChange(status)
         case .theme(let rgb):
-            // Only the page on screen sets the shared native surface colour.
+            // Only the page on screen sets the shared native surface colour; every page remembers its own
+            // and applies it again when it comes back on screen (viewDidAppear).
+            lastThemeRGB = rgb
             if viewIfLoaded?.window != nil { environment.theme.update(rgb: rgb) }
         case .avatar(let avatarURL, let username):
             environment.account.update(username: username, avatarURL: avatarURL)
@@ -882,6 +1058,7 @@ class WebPageViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
         case .searchFocus:
             break
         case .dialogOpen:
+            setDialogOpen(true)
             #if DEBUG
             dialogDidOpen()
             #endif
@@ -902,6 +1079,43 @@ class WebPageViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
 
     /// Filter status for this page (Home records it for the Content filters sheet).
     func statusDidChange(_ status: FilterStatusPayload) {}
+
+    /// The current document has reported a signed-in `ready` and the route is not a login route.
+    private var ignoresLoginSignal: Bool { signedInReady && route.kind != .login }
+
+    // MARK: Instagram dialogs
+
+    /// Called when an Instagram `[role="dialog"]` opens in this page (Bridge.js `dialogOpen`, posted on Home
+    /// and post pages) and again when the last one closes. Home overrides it to hide its header meanwhile.
+    func dialogStateDidChange(open: Bool) {}
+
+    /// Bridge.js reports only the opening, so an open dialog is polled every 0.5 s until none remains.
+    /// A new document, an unload or a teardown closes it.
+    private func setDialogOpen(_ open: Bool) {
+        if open {
+            if dialogPoll == nil {
+                dialogPoll = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.pollDialog() }
+                }
+            }
+        } else {
+            dialogPoll?.invalidate()
+            dialogPoll = nil
+        }
+        guard open != isDialogOpen else { return }
+        isDialogOpen = open
+        dialogStateDidChange(open: open)
+    }
+
+    private func pollDialog() {
+        guard let web = webViewStorage, hibernation == nil else { setDialogOpen(false); return }
+        web.evaluateJavaScript("!!document.querySelector('[role=\"dialog\"]')") { [weak self] result, _ in
+            MainActor.assumeIsolated {
+                guard let self, self.isDialogOpen, result as? Bool != true else { return }
+                self.setDialogOpen(false)
+            }
+        }
+    }
     /// Messages only some pages use (Home: stories slot).
     func pageMessage(_ message: BridgeMessage) {}
 
@@ -980,6 +1194,8 @@ class WebPageViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         hasCommitted = true
         inboxThreads = nil
+        signedInReady = false
+        setDialogOpen(false)
         if let current = webView.url {
             let next = Route(url: current)
             if next != route { route = next; updateTitle() }
@@ -987,13 +1203,30 @@ class WebPageViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
         }
     }
 
-    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { failed(error) }
-    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { failed(error) }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { failed(error, provisional: false) }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { failed(error, provisional: true) }
 
-    private func failed(_ error: Error) {
+    private func failed(_ error: Error, provisional: Bool) {
         let error = error as NSError
-        // Cancelled loads (our own interceptions) and WebKit's "frame load interrupted" are not failures.
-        if error.code == NSURLErrorCancelled || (error.domain == "WebKitErrorDomain" && error.code == 102) { return }
+        // Cancelled loads (our own interceptions) and WebKit's "frame load interrupted" are not failures,
+        // except that a refresh whose reload was cancelled is over: it must not hold its snapshot until the timeout.
+        let cancelled = error.code == NSURLErrorCancelled || (error.domain == "WebKitErrorDomain" && error.code == 102)
+        if cancelled, !isRefreshingDocument { return }
+        if isRefreshingDocument, provisional, readyBeforeRefresh {
+            // The previous document never left: keep it readable (native keeps the feed; the offline banner
+            // already says why) instead of covering it with the failure view.
+            timeoutTimer?.invalidate()
+            cancelRefresh()
+            isReady = true
+            webView.accessibilityElementsHidden = false
+            return
+        }
+        if cancelled {
+            // The new document had committed: it is still loading, now in the open behind the skeleton.
+            cancelRefresh()
+            showSkeleton()
+            return
+        }
         timeoutTimer?.invalidate()
         cancelRefresh()
         showFailure()
@@ -1002,12 +1235,24 @@ class WebPageViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         // An unloaded page reloads when it is shown again.
         guard hibernation == nil else { return }
+        let offset = webView.scrollView.contentOffset
         cancelRefresh()
+        // Off screen (another tab, under a pushed page): unload behind the snapshot and reload, scroll restored,
+        // when the page is shown again, so a background kill of every process does not reload every page at once.
+        if viewIfLoaded?.window == nil {
+            terminationOffset = offset
+            hibernate()
+            terminationOffset = nil
+            if hibernation != nil { return }
+        }
+        // On screen: reload now with the skeleton up, and scroll back to where the reader was.
         isReady = false
         webView.accessibilityElementsHidden = true
         hideFailure()
+        setDialogOpen(false)
         showSkeleton()
         startTimeout()
+        pendingScrollRestore = offset.y > 1 ? offset : nil
         if let current = webView.url ?? url { webView.load(URLRequest(url: current)) }
     }
 
@@ -1023,22 +1268,57 @@ class WebPageViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
         return nil
     }
 
-    /// Whether a JavaScript panel can be shown now. WebKit raises an exception if a panel's
-    /// completion handler is released uncalled, which happens when `present` silently fails.
-    private var canPresentPanel: Bool { viewIfLoaded?.window != nil && presentedViewController == nil && !isBeingDismissed }
+    /// Where a JavaScript panel can be shown now: the window's topmost presenter (a page behind a page sheet
+    /// is still in the window, but presenting from it would silently fail), or nil. WebKit raises an
+    /// exception if a panel's completion handler is released uncalled, so every nil path answers at once.
+    private var panelPresenter: UIViewController? {
+        guard viewIfLoaded?.window != nil, !isBeingDismissed else { return nil }
+        let presenter = environment.router.shell?.topmostPresenter ?? self
+        guard presenter.viewIfLoaded?.window != nil, presenter.presentedViewController == nil, !presenter.isBeingDismissed else { return nil }
+        return presenter
+    }
 
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor () -> Void) {
-        guard canPresentPanel else { completionHandler(); return }
+        guard let presenter = panelPresenter else { completionHandler(); return }
+        let reply = PanelReply(fallback: ()) { _ in completionHandler() }
         let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in completionHandler() })
-        present(alert, animated: true)
+        alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in reply.send(()) })
+        presenter.present(alert, animated: true)
     }
 
     func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor (Bool) -> Void) {
-        guard canPresentPanel else { completionHandler(false); return }
+        guard let presenter = panelPresenter else { completionHandler(false); return }
+        let reply = PanelReply(fallback: false, completionHandler)
         let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in completionHandler(false) })
-        alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in completionHandler(true) })
-        present(alert, animated: true)
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in reply.send(false) })
+        alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in reply.send(true) })
+        presenter.present(alert, animated: true)
+    }
+}
+
+/// A JavaScript panel's completion handler, called exactly once: with the user's answer, or with the
+/// fallback if the alert goes away unanswered (its presenter dismissed under it), because WebKit raises
+/// an exception when a panel's handler is released uncalled.
+@MainActor
+private final class PanelReply<Value> {
+    private var handler: (@MainActor (Value) -> Void)?
+    private let fallback: Value
+
+    init(fallback: Value, _ handler: @escaping @MainActor (Value) -> Void) {
+        self.fallback = fallback
+        self.handler = handler
+    }
+
+    func send(_ value: Value) {
+        guard let handler else { return }
+        self.handler = nil
+        handler(value)
+    }
+
+    deinit {
+        // Alert actions (and so this reply) are released on the main thread.
+        guard let handler, Thread.isMainThread else { return }
+        let fallback = self.fallback
+        MainActor.assumeIsolated { handler(fallback) }
     }
 }
