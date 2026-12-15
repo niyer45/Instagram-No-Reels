@@ -62,7 +62,7 @@ enum HomeDemo {
         case "dark":
             // Restores Instagram dark after "light" (the theme colour persists between launches).
             page.environment.theme.setSystemStyle(.dark)
-            page.environment.theme.update(rgb: [12, 16, 20])
+            page.environment.theme.update(rgb: [0, 0, 0])
         default:
             break
         }

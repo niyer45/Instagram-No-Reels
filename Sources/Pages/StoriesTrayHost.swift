@@ -49,6 +49,9 @@ final class StoriesTrayHost: UIView, WebBridgeReceiver, WKNavigationDelegate {
         webView.navigationDelegate = self
         webView.scrollView.isScrollEnabled = false
         webView.scrollView.bounces = false
+        // The tray sits inside the feed's scroll view; iOS ignores a status-bar tap when more
+        // than one on-screen scroll view has `scrollsToTop`, so only the feed keeps it.
+        webView.scrollView.scrollsToTop = false
         addSubview(webView)
         addSubview(placeholder)
         isAccessibilityElement = false
@@ -150,10 +153,14 @@ final class StoriesTrayHost: UIView, WebBridgeReceiver, WKNavigationDelegate {
 
     /// Instagram's tray scrolls horizontally in a WebKit child scroll view. Without vertical
     /// bounce it declines vertical pans, so a vertical drag that starts on the tray is taken by
-    /// the feed's scroll view (the tray's ancestor) and scrolls the feed.
+    /// the feed's scroll view (the tray's ancestor) and scrolls the feed. None of the tray's
+    /// scroll views may claim the status-bar tap, which belongs to the feed.
     private func configureNestedScrolling() {
         var stack: [UIView] = [webView]
         while let view = stack.popLast() {
+            if let scroll = view as? UIScrollView {
+                scroll.scrollsToTop = false
+            }
             if let scroll = view as? UIScrollView, scroll !== webView.scrollView {
                 scroll.alwaysBounceVertical = false
                 scroll.isDirectionalLockEnabled = true
