@@ -24,19 +24,37 @@ input, textarea, select, [contenteditable], [contenteditable] * {
   user-select: text;
 }
 img, svg, video { -webkit-user-drag: none; }
+/* Message and comment text can be selected and copied (Instagram renders message and comment text in dir="auto" nodes). */
+html[data-native-page="thread"] [dir="auto"],
+html[data-native-page="comments"] [dir="auto"],
+html[data-native-page="post"] ul [dir="auto"] {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+/* Text fields never trigger WebKit's focus zoom (it zooms fields under 16 px): comment box, DM composer, search. */
+html[data-native-page]:not([data-native-page="login"]) :is(input:not([type]), input:is([type="text"], [type="search"], [type="email"], [type="tel"], [type="url"], [type="password"], [type="number"]), textarea, [contenteditable="true"], [contenteditable=""]) {
+  font-size: max(16px, 1em) !important;
+}
 
 /* Instagram's website splash and loading screen: native skeletons cover loading. */
 #splash-screen { display: none !important; visibility: hidden !important; }
 
 /* Web chrome that Bridge.js identified structurally (tab bar, top bar, app banners). */
 [data-native-hidden] { display: none !important; }
+/* A web top bar whose action controls stay (New message, threads, other profiles; Bridge.js): the bar is see-through and
+   untappable, its back button and title are hidden, and only its actions take taps. */
+html[data-native-chrome="hidden"] [data-native-top-bar="partial"] { background-color: transparent !important; border-color: transparent !important; box-shadow: none !important; pointer-events: none !important; }
+html[data-native-chrome="hidden"] [data-native-top-bar-hidden] { visibility: hidden !important; }
+html[data-native-chrome="hidden"] [data-native-top-bar-action] { pointer-events: auto !important; }
 /* The element after the hidden fixed top bar reserves the bar's height with padding-top; collapse that
    strip (Bridge.js markHeaderSpacers). Home's reservation for the native header is the body padding below. */
 [data-native-hidden="header"] + [data-native-header-spacer] { padding-top: 0 !important; }
 [data-native-hidden="following-bar"] + [data-native-header-spacer] { padding-top: 0 !important; }
 
-/* App-store prompts ("Get the app" badges) on the login and logged-out pages. */
-a[href*="apps.apple.com"], a[href*="itunes.apple.com"], a[href^="itms-apps:"] { display: none !important; }
+/* App-store prompts ("Get the app" badges) on the sign-in pages only: App Store links in bios and messages stay. */
+html[data-native-page="login"] :is(a[href*="apps.apple.com"], a[href*="itunes.apple.com"], a[href^="itms-apps:"]),
+html[data-following-mode="login"] :is(a[href*="apps.apple.com"], a[href*="itunes.apple.com"], a[href^="itms-apps:"]) { display: none !important; }
 
 /* Reserve the native header's height in the web layout instead of contentInset,
    so Instagram's own layout and fixed elements stay stable. */
@@ -48,7 +66,10 @@ html[data-native-chrome="hidden"] body {
 /* Pull-to-refresh: native holds a snapshot of the old feed above the reloading document and sets
    `refreshing` until the new one is ready. Opacity on body also hides its fixed descendants; the html
    background (the page colour) still paints. */
-html[data-native-refreshing] body { opacity: 0 !important; }
+html[data-native-refreshing] body { opacity: 0 !important; pointer-events: none !important; }
+/* Opacity 0 still takes taps: nothing in the reloading document may receive one (including nodes that set pointer-events). */
+html[data-native-refreshing][data-native-refreshing] body * { pointer-events: none !important; }
+/* (The doubled attribute outranks the top-bar action rule above, so nothing takes a tap during a refresh.) */
 
 /* Instagram's own stories row in the feed (Bridge.js scanStoriesRow) is hidden while the native tray is active. */
 html[data-native-stories="tray"] [data-native-stories-row] { display: none !important; }
@@ -64,16 +85,20 @@ html[data-native-stories="tray"] [data-native-stories-row] { display: none !impo
    link targets and element names only; anything not reachable that way stays unstyled.
    Selectors and fallbacks: docs/DOM-NOTES.md, "Home feed skin". */
 :root {
-  --native-text: rgb(245, 245, 245);
-  --native-secondary-text: rgb(168, 168, 168);
+  --native-text: rgb(var(--ig-primary-text, 245, 245, 245));
+  --native-secondary-text: rgb(var(--ig-secondary-text, 168, 168, 168));
   --native-link-button: rgb(0, 149, 246);
-  --native-separator: rgba(255, 255, 255, 0.1);
+  --native-separator: rgb(38, 38, 38);
+  --native-pressed: rgba(255, 255, 255, 0.08);
 }
+/* Text colours come from Instagram's own --ig-primary-text / --ig-secondary-text triplets when the page defines them, so
+   text stays readable if Instagram renders light while the app is dark; the fallbacks follow prefers-color-scheme. */
 @media (prefers-color-scheme: light) {
   :root {
-    --native-text: rgb(0, 0, 0);
-    --native-secondary-text: rgb(115, 115, 115);
+    --native-text: rgb(var(--ig-primary-text, 0, 0, 0));
+    --native-secondary-text: rgb(var(--ig-secondary-text, 115, 115, 115));
     --native-separator: rgba(0, 0, 0, 0.1);
+    --native-pressed: rgba(0, 0, 0, 0.05);
   }
 }
 
@@ -89,9 +114,8 @@ html[data-following-mode="feed"] [data-following-approved="yes"] {
 
 /* Header row: 32 pt avatar (alt text "<user>'s profile picture"), 14 pt semibold username,
    secondary "• time". Location, audio and post links in the header keep Instagram's style. */
+/* The avatar keeps Instagram's size: forcing 32 px misaligned story rings and collaborator avatars. */
 html[data-following-mode="feed"] [data-following-approved="yes"] header img[alt$="profile picture" i] {
-  width: 32px !important;
-  height: 32px !important;
   border-radius: 50% !important;
   object-fit: cover;
 }
@@ -171,6 +195,8 @@ html[data-following-mode="feed"] [data-following-approved="yes"] form:has(textar
   color: var(--native-secondary-text);
   margin: 0 0 14px;
 }
+/* Older posts revealed: the card stays as a divider without its button. */
+[data-instagram-caught-up][data-older-shown] [data-part="older"] { display: none !important; }
 [data-instagram-caught-up] [data-part="older"] {
   -webkit-appearance: none;
   appearance: none;
@@ -194,12 +220,13 @@ html[data-following-mode="feed"] [data-following-approved="yes"] form:has(textar
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --native-field: rgb(37, 41, 46);
-    --native-secondary-text: rgb(168, 168, 168);
-    --native-secondary-button: rgb(37, 41, 46);
+    --native-field: rgb(38, 38, 38);
+    --native-secondary-text: rgb(var(--ig-secondary-text, 168, 168, 168));
+    --native-secondary-button: rgb(38, 38, 38);
   }
 }
-[data-native-search-row] {
+/* The row is a flex line only when it holds the field, Cancel and at most one more control; other content is left alone. */
+html[data-native-page="search"] [data-native-search-row]:not(:has(> :nth-child(4))) {
   display: flex !important;
   align-items: center !important;
   flex-wrap: nowrap !important;
@@ -259,6 +286,10 @@ html[data-native-search-active="yes"] [data-native-search-cancel] {
 }
 /* Result rows: 44 px avatars (zoomed by Bridge.js), bold username, grey full name; badges untouched. */
 [data-native-search-avatar] img { border-radius: 50% !important; }
+/* Pressed rows (Search results, Notifications, inbox), like native table rows. Bridge.js's touch listener makes :active work. */
+html[data-native-page="search"] [data-native-search-result]:active,
+html[data-native-page="activity"] [data-native-activity-row]:active,
+html[data-native-page="inbox"] a[href*="/direct/t/"]:active { background-color: var(--native-pressed) !important; }
 [data-native-search-username] {
   font: 600 14px/18px -apple-system, BlinkMacSystemFont, system-ui, sans-serif !important;
   color: inherit !important;
@@ -292,13 +323,14 @@ html[data-native-search-active="yes"] [data-native-search-cancel] {
   object-fit: cover !important;
   border-radius: 4px !important;
 }
-/* Follow / Following / Message buttons (activity rows and profiles): native 32 px rounded 8 px. */
-[data-native-follow-button],
-[data-native-profile-button] {
+/* Follow / Following / Message buttons (activity rows and profiles): native 32 px rounded 8 px. Display is not forced, so
+   Instagram can still hide a button. Profile buttons are styled only in a row of at least two of them (below). */
+html[data-native-page="activity"] [data-native-follow-button],
+html[data-native-page="profile"] :has(> [data-native-profile-button] ~ [data-native-profile-button]) > [data-native-profile-button] {
   height: 32px !important;
   min-height: 32px !important;
   box-sizing: border-box !important;
-  display: inline-flex !important;
+  display: inline-flex;
   align-items: center !important;
   justify-content: center !important;
   padding: 0 16px !important;
@@ -308,12 +340,15 @@ html[data-native-search-active="yes"] [data-native-search-cancel] {
   text-decoration: none !important;
   white-space: nowrap;
 }
-[data-native-follow-button="primary"],
-[data-native-profile-button="primary"] { background: var(--native-primary-button) !important; color: #fff !important; }
-[data-native-follow-button="secondary"],
-[data-native-profile-button="secondary"] { background: var(--native-secondary-button) !important; color: inherit !important; }
-[data-native-follow-button] > *,
-[data-native-profile-button] > * { background: transparent !important; color: inherit !important; }
+html[data-native-page="activity"] [data-native-follow-button="primary"],
+html[data-native-page="profile"] :has(> [data-native-profile-button] ~ [data-native-profile-button]) > [data-native-profile-button="primary"] { background: var(--native-primary-button) !important; color: #fff !important; }
+html[data-native-page="activity"] [data-native-follow-button="secondary"],
+html[data-native-page="profile"] :has(> [data-native-profile-button] ~ [data-native-profile-button]) > [data-native-profile-button="secondary"] { background: var(--native-secondary-button) !important; color: inherit !important; }
+html[data-native-page="activity"] [data-native-follow-button] > *,
+html[data-native-page="profile"] :has(> [data-native-profile-button] ~ [data-native-profile-button]) > [data-native-profile-button] > * { background: transparent !important; color: inherit !important; }
+/* Pressed: buttons dim like native. */
+html[data-native-page="activity"] [data-native-follow-button]:active,
+html[data-native-page="profile"] [data-native-profile-button]:active { opacity: 0.6 !important; }
 
 /* === Profile === */
 /* Every profile page (own tab and pushed), by page kind: 90 px avatar (zoomed by Bridge.js), counts,
@@ -325,10 +360,25 @@ html[data-native-page="profile"] [data-native-profile-header] h1,
 html[data-native-page="profile"] [data-native-profile-header] h2 {
   font: 600 16px/20px -apple-system, BlinkMacSystemFont, system-ui, sans-serif !important;
 }
-[data-native-profile-count] { font: 400 14px/18px -apple-system, BlinkMacSystemFont, system-ui, sans-serif !important; }
-[data-native-profile-count] span[title],
-[data-native-profile-count] span > span { font-weight: 600 !important; }
-html[data-native-page="profile"] [data-native-profile-button] { flex: 1 1 0 !important; min-width: 0 !important; }
+/* Counts as native columns: the number (16 px semibold) above its label (13 px), in place; no node is moved. The number is
+   the count's first span or a nested/titled span; the label may be a bare text node, which flows below the block number. */
+html[data-native-page="profile"] [data-native-profile-count] {
+  display: inline-flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  text-align: center !important;
+  font: 400 13px/16px -apple-system, BlinkMacSystemFont, system-ui, sans-serif !important;
+}
+html[data-native-page="profile"] [data-native-profile-count] > span:first-child,
+html[data-native-page="profile"] [data-native-profile-count] span[title],
+html[data-native-page="profile"] [data-native-profile-count] span > span {
+  display: block !important;
+  font: 600 16px/20px -apple-system, BlinkMacSystemFont, system-ui, sans-serif !important;
+}
+/* The website's count row draws borders above and below; native has none. */
+html[data-native-page="profile"] ul:has(> li [data-native-profile-count]) { border-top: 0 !important; border-bottom: 0 !important; }
+/* Equal widths only where every child of the row is a profile button (a long username in the row is never squeezed). */
+html[data-native-page="profile"] :has(> [data-native-profile-button] ~ [data-native-profile-button]):not(:has(> :not([data-native-profile-button]))) > [data-native-profile-button] { flex: 1 1 0 !important; min-width: 0 !important; }
 [data-native-profile-tabs] {
   display: flex !important;
   align-items: stretch !important;
@@ -358,5 +408,43 @@ html[data-native-page="profile"] [data-native-profile-button] { flex: 1 1 0 !imp
 [data-native-grid-tile] { border-radius: 0 !important; }
 [data-native-grid-ratio] { padding-bottom: 133.333% !important; height: 0 !important; }
 [data-native-grid-tile] img { object-fit: cover !important; border-radius: 0 !important; }
-/* A suppressed app-install dialog may have locked page scrolling. */
-html[data-native-app-dialog] body { overflow: auto !important; }
+/* A Reel tile (hidden by FeedFilter: a /reel/ link or data-instagram-reel-tile) takes its cell with it, and a grid holding one
+   reflows as a 3-column CSS grid (rows become display: contents; no node is moved), so no hole is left. */
+html[data-native-page="profile"] [data-native-grid-cell]:has([data-instagram-reel-tile], a[href*="/reel/"]) { display: none !important; }
+html[data-native-page="profile"] [data-native-grid]:has([data-native-grid-cell] :is([data-instagram-reel-tile], a[href*="/reel/"])) {
+  display: grid !important;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+  gap: 1px !important;
+}
+html[data-native-page="profile"] [data-native-grid]:has([data-native-grid-cell] :is([data-instagram-reel-tile], a[href*="/reel/"])) > [data-native-grid-row] { display: contents !important; }
+html[data-native-page="profile"] [data-native-grid]:has([data-native-grid-cell] :is([data-instagram-reel-tile], a[href*="/reel/"])) > :not([data-native-grid-row]) { grid-column: 1 / -1 !important; }
+/* A suppressed app-install dialog may have locked page scrolling. Only while that hidden dialog is still in the page and no
+   other dialog is open: Instagram's own sheets keep their scroll lock. */
+html[data-native-app-dialog]:has([data-native-hidden="app-dialog"]):not(:has([role="dialog"]:not([data-native-hidden="app-dialog"] [role="dialog"]))) body { overflow: auto !important; }
+
+/* === Dialogs === */
+/* Home only: the native header covers the top of the web view, so a fixed dialog starts below it (its Close stays reachable). */
+html[data-native-chrome="hidden"][data-following-mode="feed"] [role="dialog"] {
+  margin-top: var(--native-header-height) !important;
+  max-height: calc(100% - var(--native-header-height)) !important;
+}
+
+/* === Dark palette === */
+/* Native dark Instagram is pure black with #262626 fields, grey buttons and separators. Instagram's own surface variables
+   (rgb triplets, like --ig-primary-button above) are overridden, and html/body are painted directly in case the names differ.
+   Sign-in pages keep their own grey surface. Variable names are assumed: docs/DOM-NOTES.md "Dark palette". */
+@media (prefers-color-scheme: dark) {
+  html:not([data-native-page="login"]):not([data-following-mode="login"]),
+  html:not([data-native-page="login"]):not([data-following-mode="login"]) body,
+  html:not([data-native-page="login"]):not([data-following-mode="login"]) .__fb-dark-mode {
+    --ig-primary-background: 0, 0, 0 !important;
+    --ig-secondary-background: 0, 0, 0 !important;
+    --ig-elevated-background: 0, 0, 0 !important;
+    --ig-secondary-button-background: 38, 38, 38 !important;
+    --ig-elevated-separator: 38, 38, 38 !important;
+    --ig-separator: 38, 38, 38 !important;
+    --ig-stroke: 38, 38, 38 !important;
+  }
+  html:not([data-native-page="login"]):not([data-following-mode="login"]),
+  html:not([data-native-page="login"]):not([data-following-mode="login"]) body { background-color: rgb(0, 0, 0) !important; }
+}

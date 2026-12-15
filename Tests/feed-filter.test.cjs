@@ -37,28 +37,28 @@ test('original profile, inbox, stories and settings navigation preserved',()=>{
 const vm = require('node:vm');
 const fs = require('node:fs');
 const source = fs.readFileSync(require.resolve('../Resources/FeedFilter.js'),'utf8');
-function fixture({path='/',search='',clock=0,lang='en',rootPresent=true,mainPresent=true,password=false,articles=[],jsonScripts=[],fetchImpl=null,navLinks=[],loginLink=false}={}) {
-  let observer;
+function fixture({path='/',search='',clock=0,lang='en',rootPresent=true,mainPresent=true,password=false,articles=[],jsonScripts=[],fetchImpl=null,navLinks=[],loginLink=false,intersection=null}={}) {
+  let observer,observerOptions;
   const events = {};
   const statuses = [];
   const attrs = new Map(lang ? [['lang',lang]] : []);
   const root = {getAttribute:k=>attrs.get(k)||null,setAttribute:(k,v)=>attrs.set(k,v),removeAttribute:k=>attrs.delete(k),appendChild:s=>{s.parentNode=root;root.styleText=s.textContent;}};
   const injected=[];
-  const main = {injected,appendChild:n=>{n.parentNode=main;injected.push(n);return n;},querySelector:s=>s==='[data-instagram-caught-up]'?injected.find(n=>n.attrs?.has('data-instagram-caught-up'))||null:null,contains:a=>articles.includes(a) && !a.outside,querySelectorAll:()=>articles.filter(a=>a.div).map(a=>({getAttribute:()=>'/p/ABC/',closest:()=>null,parentElement:a.linkParent||a}))};
+  const main = {injected,appendChild:n=>{n.parentNode=main;injected.push(n);return n;},querySelector:s=>s==='[data-instagram-caught-up]'?injected.find(n=>n.attrs?.has('data-instagram-caught-up'))||null:null,contains:a=>articles.includes(a) && !a.outside,querySelectorAll:()=>articles.filter(a=>a.div).map(a=>({getAttribute:()=>'/p/ABC/',hasAttribute:()=>false,querySelector:()=>null,closest:()=>null,parentElement:a.linkParent||a}))};
   for(const a of articles)if(a.div)a.parentElement=main;
   const document = {
     documentElement:rootPresent?root:null,
     createElement:()=>{const attrs=new Map();const n={textContent:'',parentNode:null,attrs,children:[],setAttribute:(k,v)=>attrs.set(k,String(v)),getAttribute:k=>attrs.has(k)?attrs.get(k):null,appendChild:c=>{n.children.push(c);return c;},remove:()=>{const i=injected.indexOf(n);if(i>=0)injected.splice(i,1);}};return n;},
     querySelector:s=>s==='main'?(mainPresent?main:null):s==='[data-instagram-caught-up]'?main.querySelector(s):s==='main a[href^="/accounts/login"]'?(loginLink?{}:null):s==='input[type="password"]'?(password?{}:null):null,
-    querySelectorAll:s=>s==='article'?articles.filter(a=>!a.div):s==='script[type="application/json"]'?jsonScripts:s==='a[href]'?navLinks:[],addEventListener:(k,f)=>events[k]=f
+    querySelectorAll:s=>s==='article'?articles.filter(a=>!a.div):s==='script[type="application/json"]'?jsonScripts:s==='a[href]'?navLinks:s==='input[type="password"]'?(password?[{closest:()=>(password==='dialog'?{}:null)}]:[]):[],addEventListener:(k,f)=>events[k]=f
   };
   const location = {protocol:'https:',port:'',hostname:'www.instagram.com',pathname:path,search,origin:'https://www.instagram.com',href:'https://www.instagram.com'+path+search};
   const bridge={};const posted=[];
   const window = {__instagramBoot:{policy:{handles:['alice'],revision:1},storiesSlot:true},__instagram:{on:(k,f)=>{(bridge[k]=bridge[k]||[]).push(f);},post:(type,p)=>{posted.push({type,...p});if(type==='status')statuses.push(p);}},addEventListener:(k,f)=>events[k]=f};
-  if(fetchImpl)window.fetch=fetchImpl;window.top=window;
-  let historyCalls=0,scrollCalls=0,now=clock;const timers=[];window.innerHeight=800;window.scrollBy=()=>{scrollCalls++;};const context = {window,document,location,URL,Set,Date:{now:()=>now,parse:s=>Date.parse(s)},setTimeout:fn=>{timers.push(fn);return timers.length;},Element:class {},queueMicrotask,MutationObserver:class {constructor(f){observer=f;}observe(){}},history:{pushState(){historyCalls++;},replaceState(){historyCalls++;}}};
+  if(fetchImpl)window.fetch=fetchImpl;if(intersection)window.IntersectionObserver=intersection;window.top=window;
+  let historyCalls=0,scrollCalls=0,now=clock;const timers=[];window.innerHeight=800;window.scrollBy=()=>{scrollCalls++;};const context = {window,document,location,URL,Set,Date:{now:()=>now,parse:s=>Date.parse(s)},setTimeout:fn=>{timers.push(fn);return timers.length;},Element:class {},queueMicrotask,MutationObserver:class {constructor(f){observer=f;}observe(_,o){observerOptions=o;}},history:{pushState(){historyCalls++;},replaceState(){historyCalls++;}}};
   vm.runInNewContext(source,context);
-  return {document,root,attrs,statuses,posted,events,window,context,setPolicy:p=>bridge.policy.forEach(f=>f(p)),refresh:()=>bridge.refresh.forEach(f=>f()),historyCalls:()=>historyCalls,scrollCalls:()=>scrollCalls,runTimer:async()=>{now+=1500;const fn=timers.shift();if(fn)fn();await Promise.resolve();},mutate:async()=>{observer();await Promise.resolve();}};
+  return {document,root,attrs,statuses,posted,events,window,context,setPolicy:p=>bridge.policy.forEach(f=>f(p)),refresh:()=>bridge.refresh.forEach(f=>f()),historyCalls:()=>historyCalls,scrollCalls:()=>scrollCalls,runTimer:async()=>{now+=1500;const fn=timers.shift();if(fn)fn();await Promise.resolve();},mutate:async(records)=>{now+=1000;observer(records);await Promise.resolve();},advance:ms=>{now+=ms;},notify:records=>observer(records),observerOptions:()=>observerOptions,runTimers:()=>{while(timers.length)timers.shift()();},timers};
 }
 function post(author='alice',text='A photo') {
   const attributes = new Map();
@@ -103,7 +103,7 @@ test('fetch wrapper returns original promise and observes only official existing
  const a=post();let calls=0;
  const response={url:'https://www.instagram.com/existing-response',headers:{get:k=>k==='content-type'?'application/json':null},clone:()=>({text:async()=>JSON.stringify({code:'ABC',user:{username:'alice',is_following:true}})})};
  const promise=Promise.resolve(response);
- const f=fixture({articles:[a],fetchImpl:()=>{calls++;return promise;}});f.setPolicy({handles:[]});
+ const f=fixture({articles:[a],fetchImpl:()=>{calls++;return promise;}});f.setPolicy({handles:[]});f.advance(1000);// past the scan throttle
  assert.equal(a.getAttribute('data-following-approved'),'no');assert.equal(f.window.fetch('/existing-response'),promise);
  await Promise.resolve();await Promise.resolve();await Promise.resolve();await Promise.resolve();
  assert.equal(calls,1);assert.equal(a.getAttribute('data-following-approved'),'yes');
@@ -480,7 +480,8 @@ test('Following feed applies the two-day window to unmatched cards from their ow
  assert.equal(f.window.__instagramFilterDiagnostics().cards[1].reason,'older-than-window');
  const banner=f.document.querySelector('[data-instagram-caught-up]');assert.ok(banner);
  banner.children.find(n=>n.getAttribute('data-part')==='older').onclick();
- assert.equal(old.getAttribute('data-following-approved'),'yes');assert.equal(f.document.querySelector('[data-instagram-caught-up]'),null);
+ // Older posts are revealed below the card, which stays where it is with its button gone.
+ assert.equal(old.getAttribute('data-following-approved'),'yes');assert.equal(f.document.querySelector('[data-instagram-caught-up]'),banner);assert.equal(banner.getAttribute('data-older-shown'),'');
  const undated=post();const g=fixture({search:FOLLOWING,clock:1e12,articles:[undated]});
  assert.equal(undated.getAttribute('data-following-approved'),'yes');assert.equal(g.document.querySelector('[data-instagram-caught-up]'),null);
  const bad=post();bad.datetime='not a date';fixture({search:FOLLOWING,clock:1e12,articles:[bad]});assert.equal(bad.getAttribute('data-following-approved'),'yes');
@@ -507,4 +508,124 @@ test('Following-feed card with /reels/ nav link stays hidden and reports reels-l
 test('reelSignal reports glyph, and null for ordinary cards',()=>{
  const g=followingCard([],{reelGlyph:true});assert.equal(followingDiag(g).card.reelSignal,'glyph');assert.equal(g.getAttribute('data-following-approved'),'no');
  assert.equal(followingDiag(followingCard([])).card.reelSignal,null);
+});
+
+// --- Web-layer audit, package D (FeedFilter) and B2 ---
+const ff=require('../Resources/FeedFilter.js');
+const withLinks=(a,hrefs)=>{const prior=a.querySelectorAll;a.querySelectorAll=function(s){if(s==='a[href]'||s==='a[href*="/p/"]')return hrefs.map(h=>({getAttribute:()=>h}));return prior.call(this,s);};return a;};
+test('D1: only /explore/ and /explore/search/ are Search; hashtag, location, people and keyword pages are content pages',()=>{
+ for(const p of ['/explore/','/explore','/explore/search/','/explore/search/results/'])assert.equal(route(p),'search',p);
+ for(const p of ['/explore/tags/cats/','/explore/locations/123/paris/','/explore/people/','/explore/search/keyword/'])assert.equal(route(p),'other',p);
+ const f=fixture({path:'/explore/tags/cats/'});assert.equal(f.attrs.get('data-following-mode'),'other');// audit scratch: was "search", which hid every post
+});
+test('D1: a hashtag page keeps its post tiles and hides only Reel tiles',async()=>{
+ const tile=(href,extra={})=>{const marks=new Map();return {marks,getAttribute:k=>k==='href'?href:marks.get(k)??null,hasAttribute:k=>marks.has(k),setAttribute:(k,v)=>marks.set(k,v),closest:()=>null,querySelector:s=>s==='img,video'?{}:extra.glyph&&s.includes('Clip')?{}:null};};
+ const photo=tile('/p/PHOTO/'),reel=tile('/p/REEL1/'),glyph=tile('/p/GLYPH/',{glyph:true});
+ const f=fixture({path:'/explore/tags/cats/',jsonScripts:[{textContent:JSON.stringify([{code:'PHOTO',user:{username:'bob'},product_type:'feed'},{code:'REEL1',user:{username:'bob'},product_type:'clips'}])}]});
+ f.document.querySelector('main').querySelectorAll=()=>[photo,reel,glyph];await f.mutate();
+ assert.equal(photo.marks.has('data-instagram-reel-tile'),false);assert.equal(photo.marks.has('data-instagram-search-media'),false);
+ assert.equal(reel.marks.has('data-instagram-reel-tile'),true);assert.equal(glyph.marks.has('data-instagram-reel-tile'),true);
+ assert.match(f.root.styleText,/,\[data-instagram-reel-tile\]\{display:none!important\}/);
+});
+test('D5: a profile article holding many post codes is left alone; a post page article linking other posts shows',()=>{
+ // Audit scratch: a grid wrapped in <article> (3+ codes, no header) was hidden, so the profile went blank.
+ const grid=withLinks(post(),['/p/A1/','/p/B2/','/p/C3/','/p/D4/']);grid.header=false;grid.text='';
+ const f=fixture({path:'/alice/',articles:[grid]});assert.equal(grid.getAttribute('data-following-approved'),null);assert.notEqual(f.statuses.at(-1).reason,'unrecognized-posts');
+ const three=withLinks(post(),['/p/A1/','/p/B2/','/p/C3/']);three.header=false;fixture({path:'/alice/',articles:[three]});assert.equal(three.getAttribute('data-following-approved'),'yes');
+ const page=withLinks(post('bob'),['/p/ABC/','/p/DEF/']);fixture({path:'/p/ABC/',articles:[page]});assert.equal(page.getAttribute('data-following-approved'),'yes');
+});
+test('D5: profile and post pages hide only Reel and ad signals',()=>{
+ assert.equal(classify({authors:[],ambiguousIdentity:true},new Set(),null,true),true);
+ assert.equal(classify({authors:['bob'],video:true},new Set(),{author:'bob',following:false,unknownVideo:true,placement:true,intrinsic:false,bad:true},true),true);
+ assert.equal(classify({authors:['bob']},new Set(),{author:'bob',intrinsic:true,placement:false,bad:true},true),false);
+ for(const f of [{reel:true},{promotional:true},{suggested:true}])assert.equal(classify({authors:['bob'],...f},new Set(),null,true),false);
+ assert.equal(classify({authors:['bob']},new Set(),{author:'bob',reel:true},true),false);
+ const reel=post('bob');reel.reel=true;fixture({path:'/p/ABC/',articles:[reel]});assert.equal(reel.getAttribute('data-following-approved'),'no');
+ const r=new Map();ingest({suggested_posts:[{code:'ABC',user:{username:'bob'}}]},r);
+ const keyed=post('bob');fixture({path:'/p/ABC/',articles:[keyed],jsonScripts:[{textContent:JSON.stringify({suggested_posts:[{code:'ABC',user:{username:'bob'}}]})}]});assert.equal(keyed.getAttribute('data-following-approved'),'yes');
+});
+test('D6: new-format and absolute Reel links are blocked routes and hidden links; music links are kept but inert (B2)',()=>{
+ for(const p of ['/alice/reel/ABC/','/alice/reels/','/alice/tv/X/','/reel/ABC/'])assert.equal(route(p),'blocked',p);
+ for(const p of ['/alice/','/alice/tagged/','/explore/tags/reel/','/accounts/reels/'])assert.notEqual(route(p),'blocked',p);
+ const f=fixture({path:'/alice/'});const css=f.root.styleText;
+ for(const rule of ['a[href^="/"][href*="/reel/"]:not([href^="/explore/"])','a[href*="instagram.com/"][href*="/reel/"]','a[href*="instagram.com/reels"]:not([href*="/reels/audio/"])','a[href*="instagram.com/tv/"]','a[href^="/"][href*="/reels/"]:not([href*="/reels/audio/"])'])assert.ok(css.includes(rule),rule);
+ assert.ok(css.includes('a[href*="/reels/audio/"]{pointer-events:none!important;cursor:default!important}'));
+ let prevented=0;const target=new f.context.Element();target.closest=s=>s==='a[href]'?{href:'https://www.instagram.com/alice/reel/ABC/'}:null;
+ f.events.click({target,preventDefault(){prevented++;},stopImmediatePropagation(){}});assert.equal(prevented,1);
+ const svgLink={href:{baseVal:'/alice/reel/ABC/'},getAttribute:()=>'/alice/reel/ABC/'};target.closest=s=>s==='a[href]'?svgLink:null;
+ f.events.click({target,preventDefault(){prevented++;},stopImmediatePropagation(){}});assert.equal(prevented,2);
+});
+test('D7: the ingest counter keeps rising after the record map reaches its 3000 cap',()=>{
+ const r=new Map();const before=ff.ingestCount();ingest({items:Array.from({length:3100},(_,i)=>({code:'C'+i,user:{username:'u'+(i%50)}}))},r);
+ assert.equal(r.size,3000);assert.equal(ff.ingestCount()-before,3100);
+});
+test('D8: observer targets that left the document are pruned, and a disconnected observer drops its targets',()=>{
+ class IO{constructor(){} observe(){} unobserve(){} disconnect(){}}
+ const f=fixture({intersection:IO});const node=(connected)=>({isConnected:connected,tagName:'DIV',getBoundingClientRect:()=>({height:0,top:0,bottom:0}),closest:()=>null,querySelector:()=>null,getAttribute:()=>null,textContent:''});
+ const o=new f.window.IntersectionObserver(()=>{});for(let i=0;i<31;i++)o.observe(node(false));o.observe(node(true));
+ assert.equal(o.originalTargets.size,1);assert.equal(f.window.__instagramFilterDiagnostics().intersectionTargets.length,1);
+ o.disconnect();assert.equal(f.window.__instagramFilterDiagnostics().intersectionTargets.length,0);
+});
+test('D9: a non-English page no longer hides every Following-feed card; the evidence-based feed keeps the gate',()=>{
+ const a=post();fixture({search:FOLLOWING,lang:'de',articles:[a]});assert.equal(a.getAttribute('data-following-approved'),'yes');// audit scratch: was "no"
+ const ad=post();ad.disclosure='Sponsored';fixture({search:FOLLOWING,lang:'de',articles:[ad]});assert.equal(ad.getAttribute('data-following-approved'),'no');
+ const r=post();fixture({search:FOLLOWING,lang:'de',articles:[r],jsonScripts:[{textContent:rec({product_type:'clips'})}]});assert.equal(r.getAttribute('data-following-approved'),'no');
+ const b=post();fixture({lang:'de',articles:[b]});assert.equal(b.getAttribute('data-following-approved'),'no');
+ const p=post('bob');fixture({path:'/p/ABC/',lang:'de',articles:[p]});assert.equal(p.getAttribute('data-following-approved'),'yes');
+});
+test('D9: a "suggested" JSON key alone does not hide a followed author on the Following feed; flags, ads and labels still do',()=>{
+ const one=(json)=>{const r=new Map();ingest(json,r);return r.get('ABC');};
+ const keyed=one({suggested_posts:[{code:'ABC',user:{username:'alice',is_following:true}}]});
+ assert.equal(keyed.keyOnly,true);assert.equal(ff.recordBad(keyed,true),false);assert.equal(ff.recordBad(keyed,false),true);
+ assert.equal(ff.recordBad(one({suggested_posts:[{code:'ABC',user:{username:'alice'}}]}),true),true);// unknown follow state stays hidden
+ assert.equal(ff.recordBad(one({suggested_posts:[{code:'ABC',is_suggested:true,user:{username:'alice',is_following:true}}]}),true),true);
+ assert.equal(ff.recordBad(one({suggestions:{is_recommended:true,items:[{code:'ABC',user:{username:'alice',is_following:true}}]}}),true),true);
+ assert.equal(ff.recordBad(one({ad_media:{suggested:{code:'ABC',user:{username:'alice',is_following:true}}}}),true),true);
+ const a=post();fixture({search:FOLLOWING,articles:[a],jsonScripts:[{textContent:JSON.stringify({suggested_posts:[{code:'ABC',user:{username:'alice',is_following:true}}]})}]});
+ assert.equal(a.getAttribute('data-following-approved'),'yes');
+ const l=post();l.disclosure='Suggested for you';fixture({search:FOLLOWING,articles:[l],jsonScripts:[{textContent:JSON.stringify({suggested_posts:[{code:'ABC',user:{username:'alice',is_following:true}}]})}]});
+ assert.equal(l.getAttribute('data-following-approved'),'no');
+});
+test('D9: a document loaded as the Following feed stays the Following feed when Instagram rewrites the URL to /',async()=>{
+ const a=post('bob');const f=fixture({search:FOLLOWING,articles:[a]});f.setPolicy({handles:[]});assert.equal(a.getAttribute('data-following-approved'),'yes');
+ f.context.location.search='';f.context.location.href='https://www.instagram.com/';await f.mutate();
+ assert.equal(a.getAttribute('data-following-approved'),'yes');assert.equal(f.statuses.at(-1).state,'filtered');
+ f.context.location.search='?variant=home';f.context.location.href='https://www.instagram.com/?variant=home';await f.mutate();assert.equal(a.getAttribute('data-following-approved'),'no');
+ const b=post('bob');const g=fixture({articles:[b]});g.setPolicy({handles:[]});assert.equal(b.getAttribute('data-following-approved'),'no');// loaded at "/": evidence rule
+ assert.equal(ff.onFollowingFeed('feed','https://www.instagram.com/',true),true);assert.equal(ff.onFollowingFeed('feed','https://www.instagram.com/',false),false);assert.equal(ff.onFollowingFeed('feed','https://www.instagram.com/?variant=home',true),false);
+});
+test('D10: a password field inside a dialog (Add account) is not login; one on the page is',()=>{
+ assert.notEqual(fixture({path:'/alice/',password:'dialog'}).statuses.at(-1).state,'login');
+ assert.equal(fixture({path:'/alice/',password:true}).statuses.at(-1).state,'login');
+});
+test('D4: the caught-up card goes before the first older post and stays there when older posts are revealed',()=>{
+ const fresh=post();fresh.datetime='2001-09-09T01:00:00.000Z';const old=post();old.datetime='2001-09-06T01:46:40.000Z';const older=post();older.datetime='2001-09-05T01:00:00.000Z';
+ const list={children:[fresh,old,older],closest:()=>null,insertBefore(n,ref){this.children.splice(this.children.indexOf(ref),0,n);inserted.push(n);return n;}};const inserted=[];
+ for(const p of [fresh,old,older])p.parentElement=list;
+ const articles=[fresh];const f=fixture({search:FOLLOWING,clock:1e12,articles});
+ const main=f.document.querySelector('main');main.contains=n=>n===list||articles.includes(n);main.querySelector=s=>s==='[data-instagram-caught-up]'?inserted[0]||main.injected[0]||null:null;
+ articles.push(old,older);f.refresh();
+ assert.equal(inserted.length,1);assert.equal(main.injected.length,0);assert.deepEqual(list.children.indexOf(inserted[0]),1);
+ inserted[0].children.find(n=>n.getAttribute('data-part')==='older').onclick();
+ assert.equal(list.children.indexOf(inserted[0]),1);assert.equal(old.getAttribute('data-following-approved'),'yes');assert.equal(older.getAttribute('data-following-approved'),'yes');assert.equal(inserted.length,1);
+});
+test('D2: mutation bursts collapse into one scan at least 150 ms after the last; typing outside Search starts none',async()=>{
+ const a=post();const f=fixture({articles:[a]});let scans=0;const original=f.document.querySelectorAll;f.document.querySelectorAll=s=>{if(s==='[role="menu"]')scans++;return original(s);};
+ const opts=f.observerOptions();assert.equal(opts.characterData,undefined);assert.equal(JSON.stringify(opts.attributeFilter),'["href","aria-label"]');
+ const outside=[{target:{nodeType:1,tagName:'DIV',closest:()=>null}}];
+ for(let i=0;i<50;i++)f.notify(outside);await Promise.resolve();
+ assert.equal(scans,0);assert.equal(f.timers.length,1);// within 150 ms of the load scan: one timer for the whole burst
+ f.advance(200);f.runTimers();await Promise.resolve();assert.equal(scans,1);
+ for(let i=0;i<50;i++)f.events.input({});f.advance(1000);f.runTimers();await Promise.resolve();assert.equal(scans,1);// keystrokes on the feed never scan
+});
+test('D2: a card is re-read only after a mutation inside it (or a full scan); JSON scripts only when touched',async()=>{
+ const a=post();let reads=0;const q=a.querySelector;a.querySelector=function(s){if(s==='header')reads++;return q.call(this,s);};
+ const script={textContent:JSON.stringify({code:'ABC',user:{username:'alice',is_following:false}}),tagName:'SCRIPT',nodeType:1,closest:()=>null};
+ const f=fixture({articles:[a],jsonScripts:[script]});assert.equal(a.getAttribute('data-following-approved'),'no');const base=reads;
+ await f.mutate([{target:{nodeType:1,tagName:'DIV',closest:()=>null}}]);assert.equal(reads,base);
+ await f.mutate([{target:{nodeType:3,parentElement:{nodeType:1,tagName:'SPAN',closest:()=>a}}}]);assert.equal(reads,base+1);
+ script.textContent=JSON.stringify({code:'ABC',user:{username:'alice',is_following:true}});
+ await f.mutate([{target:{nodeType:1,tagName:'DIV',closest:()=>null}}]);assert.equal(a.getAttribute('data-following-approved'),'no');// untouched script not re-read
+ await f.mutate([{target:script}]);assert.equal(a.getAttribute('data-following-approved'),'yes');
+ f.refresh();assert.equal(reads,base+2);// native refresh re-reads every card
 });
