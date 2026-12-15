@@ -168,7 +168,7 @@ test('wordmark shapes convert polygons and rects to path data and reject malform
 });
 test('login content on any route (password form or logged-out landing) is reported as ready login',()=>{
  for(const [selector,path] of [['input[type="password"]','/?variant=following'],['a[href^="/accounts/login"]','/'],['a[href="/u/profile/"]','/?variant=following']]){
-  const p=page({path});p.document.querySelector=s=>s.includes(selector)?{}:null;
+  const p=page({path});p.document.querySelector=s=>s.includes(selector)?{}:null;p.document.querySelectorAll=s=>s.includes(selector)?[{closest:()=>null}]:[];
   p.flush(7);assert.deepEqual(p.of('ready'),[{type:'ready',kind:'login'}],path);
  }
  const landing=page({path:'/?variant=following'});const login={textContent:' Log in ',closest:()=>null};
@@ -222,9 +222,10 @@ test('the tray never hands a login redirect to native',()=>{
  p.history.pushState({},'','/alice/');assert.deepEqual(p.of('navigate').map(m=>m.url),['https://www.instagram.com/alice/']);
 });
 test('a settings page with password fields is ready as settings, not as login content',()=>{
- const p=page({path:'/accounts/password/change/'});p.document.querySelector=s=>s.includes('input[type="password"]')?{}:null;
+ const pw=d=>{d.querySelector=s=>s.includes('input[type="password"]')?{}:null;d.querySelectorAll=s=>s.includes('input[type="password"]')?[{closest:()=>null}]:[];};
+ const p=page({path:'/accounts/password/change/'});pw(p.document);
  p.flush(7);assert.deepEqual(p.of('ready'),[{type:'ready',kind:'settings'}]);
- const reset=page({path:'/accounts/password/reset/'});reset.document.querySelector=s=>s.includes('input[type="password"]')?{}:null;
+ const reset=page({path:'/accounts/password/reset/'});pw(reset.document);
  reset.flush(7);assert.deepEqual(reset.of('ready'),[{type:'ready',kind:'login'}]);
 });
 

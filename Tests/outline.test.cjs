@@ -161,3 +161,29 @@ test('the dialog section outlines the topmost dialog within depth 14 and 200 nod
  const shallow=outlineSections(doc([el('div',{role:'dialog'},[el('button',{},[],'Add to story')])]),env(),null,null).dialog.nodes;
  assert.equal(shallow.find(n=>n.tag==='button').ui,'Add to story','fixed share-sheet labels are kept');
 });
+
+test('the DEBUG palette reports the computed Instagram background variables and body colour as numbers only',()=>{
+ const {paletteNumbers,pagePalette}=require('../Resources/Bridge.js');
+ assert.deepEqual(paletteNumbers(' 0,0,0'),[0,0,0]);
+ assert.deepEqual(paletteNumbers('rgb(12, 16, 20)'),[12,16,20]);
+ assert.deepEqual(paletteNumbers('rgba(38, 38, 38, 0.5)'),[38,38,38,0.5]);
+ assert.deepEqual(paletteNumbers('#0c1014'),[12,16,20]);assert.deepEqual(paletteNumbers('#fff'),[255,255,255]);
+ for(const bad of ['', null, undefined, 'transparent', 'var(--x)', 'alice 1 2', '1, 2', '1,2,3,4,5'])assert.equal(paletteNumbers(bad),null,String(bad));
+ const vars={'--ig-primary-background':'0, 0, 0','--ig-secondary-background':' 38,38,38','--ig-elevated-background':'unset'};
+ const css={backgroundColor:'rgb(0, 0, 0)',getPropertyValue:k=>vars[k]||''};
+ assert.deepEqual(pagePalette(css),{primary:[0,0,0],secondary:[38,38,38],elevated:null,body:[0,0,0]});
+ assert.deepEqual(pagePalette(null),{primary:null,secondary:null,elevated:null,body:null});
+});
+
+test('window.__instagram.outline() carries the palette and the shown-top-bar mark',()=>{
+ const {h,bridgePage}=require('./fake-dom.cjs');
+ const source=fs.readFileSync(path.join(__dirname,'../Resources/Bridge.js'),'utf8');
+ const p=bridgePage(source,'/bob/',(body)=>{body.css.backgroundColor='rgb(0, 0, 0)';body.css.vars={'--ig-primary-background':'0,0,0'};body.appendChild(h('main'));});
+ p.document.body.getBoundingClientRect=()=>({x:0,y:0,width:390,height:844});
+ for(const n of [p.html,p.body,...p.body.descendants()])n.getBoundingClientRect=()=>({x:0,y:0,width:0,height:0});
+ Object.assign(p.window,{scrollX:0});
+ const out=JSON.parse(JSON.stringify(p.window.__instagram.outline()));
+ assert.equal(out.error,undefined);
+ assert.deepEqual(out.palette,{primary:[0,0,0],secondary:null,elevated:null,body:[0,0,0]});
+ assert.ok('topBarShown' in out.marks);
+});

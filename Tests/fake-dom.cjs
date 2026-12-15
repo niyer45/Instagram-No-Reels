@@ -20,12 +20,13 @@ function matches(el,selector){return splitTop(selector,/,/).some(complex=>{const
  return true;});}
 class El{
  constructor(tag,attrs={},children=[],opts={}){this.tagName=tag.toUpperCase();this.attrs=new Map(Object.entries(attrs));this.children=[];this.parentElement=null;
-  this.rect=opts.rect||{top:0,left:0,width:0,height:0};this.text=opts.text||'';this.css=opts.css||{};this.style={setProperty(k,v){this[k]=v;}};this.listeners={};this.value=opts.value||'';this.clicked=0;this.events=[];
+  this.rect=opts.rect||{top:0,left:0,width:0,height:0};this.text=opts.text||'';this.css=opts.css||{};this.style={setProperty(k,v,priority){this[k]=v;if(priority)(this.priorities=this.priorities||{})[k]=priority;},removeProperty(k){delete this[k];if(this.priorities)delete this.priorities[k];},getPropertyValue(k){return this[k]??'';}};this.listeners={};this.value=opts.value||'';this.clicked=0;this.events=[];
   for(const child of children)this.appendChild(child);}
  appendChild(child){child.parentElement=this;this.children.push(child);return child;}
  insertBefore(child,ref){child.parentElement=this;const i=ref?this.children.indexOf(ref):-1;if(i<0)this.children.push(child);else this.children.splice(i,0,child);return child;}
  get nextSibling(){const siblings=this.parentElement?this.parentElement.children:[];return siblings[siblings.indexOf(this)+1]||null;}
  get nextElementSibling(){return this.nextSibling;}
+ get firstElementChild(){return this.children[0]||null;}
  get previousElementSibling(){const s=this.parentElement?this.parentElement.children:[];return s[s.indexOf(this)-1]||null;}
  get textContent(){return [this.text,...this.children.map(c=>c.textContent)].filter(Boolean).join(' ');}
  set textContent(v){this.text=String(v);}
@@ -47,4 +48,44 @@ class El{
  get isConnected(){return this.connected!==false;}
 }
 const h=(tag,attrs,children,opts)=>new El(tag,attrs||{},children||[],opts||{});
-module.exports={El,h,matches};
+
+/** Runs Resources/Bridge.js (page role, web chrome hidden) against the fake DOM. `build(body, api)` fills the page before
+    the script runs. Options: search, headerHeight, scrollY, manual (timers wait for api.runTimers), hideChrome.
+    api: html, body, document, window, location, history, posted, of(type), listeners, clock, timers, scan(), flush(),
+    setStack(f) (elementsFromPoint), click(link) (a capturing click on an element), touch(target). */
+function bridgePage(source,pathname,build,{search='',headerHeight=0,scrollY=0,manual=false,hideChrome=true,innerHeight=844}={}){
+ const vm=require('node:vm');
+ const html=h('html'),body=h('body');html.appendChild(body);
+ const listeners={},frames=[],posted=[],timers=[],clock={t:0},dispatched=[];
+ let stack=()=>[];
+ const document={documentElement:html,body,readyState:'complete',title:'Instagram',activeElement:body,
+  querySelector:s=>html.querySelector(s),querySelectorAll:s=>html.querySelectorAll(s),createElement:t=>h(t),
+  elementsFromPoint:(x,y)=>stack(x,y),
+  addEventListener:(k,f)=>{(listeners['doc:'+k]=listeners['doc:'+k]||[]).push(f);}};
+ const location={pathname,search,get href(){return 'https://www.instagram.com'+this.pathname+this.search;}};
+ const history={state:{entry:1},pushState(a,b,u){const x=new URL(u,location.href);location.pathname=x.pathname;location.search=x.search;this.state=a;},replaceState(a,b,u){const x=new URL(u,location.href);location.pathname=x.pathname;location.search=x.search;this.state=a;}};
+ const window={innerWidth:390,innerHeight,scrollY,__instagramBoot:{role:'page',headerHeight,hideChrome},webkit:{messageHandlers:{instagram:{postMessage:m=>posted.push(m)}}},
+  addEventListener(k,f){(listeners['win:'+k]=listeners['win:'+k]||[]).push(f);},
+  dispatchEvent(e){dispatched.push(e);for(const f of listeners['win:'+e.type]||[])f(e);return true;}};
+ window.top=window;
+ class Event{constructor(type,init){this.type=type;Object.assign(this,init||{});}}
+ class KeyboardEvent extends Event{}
+ class PopStateEvent extends Event{}
+ const context={window,document,location,history,URL,WeakSet,Event,KeyboardEvent,PopStateEvent,
+  setTimeout:(f,ms)=>{if(manual){timers.push({at:clock.t+(ms||0),f});return timers.length;}f();return 0;},requestAnimationFrame:f=>frames.push(f),performance:{now:()=>clock.t},
+  getComputedStyle:n=>({display:n.css.display||'block',visibility:n.css.visibility||'visible',opacity:'1',position:n.css.position||'static',backgroundColor:n.css.backgroundColor||'rgba(0, 0, 0, 0)',pointerEvents:'auto',paddingBottom:'0px',paddingTop:n.css.paddingTop||'0px',height:'auto',fontWeight:'400',getPropertyValue:k=>(n.css.vars||{})[k]||''}),
+  MutationObserver:class{constructor(f){(listeners.mutations=listeners.mutations||[]).push(f);}observe(){}}};
+ listeners.mutation=()=>{for(const f of listeners.mutations||[])f([]);};
+ const api={clock,timers,html,body,document,window,location,history,listeners,posted,dispatched,setStack:f=>{stack=f;},
+  of:type=>posted.filter(m=>m.type===type)};
+ build(body,api);
+ vm.runInNewContext(source,context);
+ api.flush=(n=3)=>{for(let i=0;i<n;i++){const run=frames.splice(0);for(const f of run)f();}};
+ api.scan=()=>{listeners.mutation();api.flush();};
+ api.runTimers=(ms=0)=>{clock.t+=ms;for(const t of timers.filter(t=>t.at<=clock.t).sort((a,b)=>a.at-b.at)){timers.splice(timers.indexOf(t),1);t.f();}};
+ api.touch=target=>{for(const f of listeners['win:pointerdown']||[])f({target});};
+ api.click=target=>{let prevented=0;const event={defaultPrevented:false,target,preventDefault(){prevented++;},stopImmediatePropagation(){}};for(const f of listeners['win:click']||[])f(event);return prevented;};
+ api.scan();
+ return api;
+}
+module.exports={El,h,matches,bridgePage};

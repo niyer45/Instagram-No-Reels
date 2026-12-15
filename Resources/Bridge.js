@@ -159,7 +159,7 @@ function outlineTree(body,env){
 }
 /** Marked elements of the outline (null when absent). `indexOf(node)` gives the outline index or -1. */
 function outlineMarks(doc,indexOf,env){
- const sel={topBar:'[data-native-hidden="header"]',bottomNav:'[data-native-hidden="tabbar"]',headerSpacer:'[data-native-header-spacer]',storiesSlot:'[data-instagram-stories-slot]',followingBar:'[data-native-hidden="following-bar"]',storiesRow:'[data-native-stories-row]'},marks={};
+ const sel={topBar:'[data-native-hidden="header"]',topBarShown:'[data-native-top-bar]',bottomNav:'[data-native-hidden="tabbar"]',headerSpacer:'[data-native-header-spacer]',storiesSlot:'[data-instagram-stories-slot]',followingBar:'[data-native-hidden="following-bar"]',storiesRow:'[data-native-stories-row]'},marks={};
  for(const k of Object.keys(sel)){const node=doc.querySelector(sel[k]);if(!node){marks[k]=null;continue;}
   const css=env.styleOf(node)||{},r=env.rectOf(node)||{};
   marks[k]={i:indexOf(node),tag:String(node.tagName||'').toLowerCase(),pos:css.position,rect:[r.x,r.y,r.width,r.height].map(v=>Math.round(Number(v)||0))};}
@@ -195,7 +195,20 @@ function outlineSections(doc,env,bodyTree,bodyIndexes){
  if(dialogNode){const r=env.rectOf(dialogNode)||{};dialog={count:dialogs.length,rect:[r.x,r.y,r.width,r.height].map(v=>Math.round(Number(v)||0)),nodes:outlineTree(dialogNode,{...env,indexes:undefined,maxNodes:200,maxDepth:14}).nodes};}
  return {main:mainTree,bars,searchField,dialog};
 }
-if(typeof module!=='undefined'&&module.exports){module.exports={classify,decide,readiness,official,opaqueRGB,surfaceRGB,avatarURL,shapePath,hrefShape,safeLabel,outlineTree,outlineMarks,outlineSections};return;}
+/** Numbers of a colour value (DEBUG outline palette): "0, 0, 0", "rgb(12, 16, 20)", "#0c1014" -> [r,g,b(,a)]; null otherwise.
+    Numbers only, so a capture can confirm the dark palette without carrying any page text. */
+function paletteNumbers(value){
+ const s=String(value==null?'':value).trim();if(!s)return null;
+ const hex=s.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
+ if(hex){const h=hex[1].length===3?hex[1].split('').map(c=>c+c).join(''):hex[1];return [0,2,4].map(i=>parseInt(h.slice(i,i+2),16));}
+ const n=s.match(/-?\d+(?:\.\d+)?/g);return n&&n.length>=3&&n.length<=4?n.map(Number):null;
+}
+/** Computed Instagram palette variables and the body background, as numbers (DEBUG outline). */
+function pagePalette(css){
+ const v=k=>paletteNumbers(css&&typeof css.getPropertyValue==='function'?css.getPropertyValue(k):null);
+ return {primary:v('--ig-primary-background'),secondary:v('--ig-secondary-background'),elevated:v('--ig-elevated-background'),body:paletteNumbers(css&&css.backgroundColor)};
+}
+if(typeof module!=='undefined'&&module.exports){module.exports={classify,decide,readiness,official,opaqueRGB,surfaceRGB,avatarURL,shapePath,hrefShape,safeLabel,outlineTree,outlineMarks,outlineSections,paletteNumbers,pagePalette};return;}
 if(window.top!==window||!official(location.href))return;
 
 const boot=window.__instagramBoot||{};const role=boot.role==='tray'?'tray':'page';
@@ -229,6 +242,7 @@ window.__instagram=Object.freeze({
    const tree=outlineTree(document.body,env),sections=outlineSections(document,env,tree,env.indexes),prop=k=>root.style.getPropertyValue(k),q=hrefShape('/'+location.search)||'';
    return {route:{kind:classify(location.pathname).kind,search:q.includes('?')?q.slice(q.indexOf('?')):''},viewport:{w:window.innerWidth,h:window.innerHeight},scroll:{x:Math.round(window.scrollX),y:Math.round(window.scrollY)},documentHeight:Math.round(root.scrollHeight),
     layout:{headerHeight:prop('--native-header-height'),storiesHeight:prop('--native-stories-height'),chrome:root.getAttribute('data-native-chrome'),page:root.getAttribute('data-native-page'),stories:root.getAttribute('data-native-stories'),refreshing:root.getAttribute('data-native-refreshing')!==null},
+    palette:document.body?pagePalette(css(document.body)):null,
     marks:outlineMarks(document,n=>env.indexes.has(n)?env.indexes.get(n):-1,env),outline:tree.nodes,truncated:tree.truncated,main:sections.main,bars:sections.bars,searchField:sections.searchField,dialog:sections.dialog};
   }catch(_){return {error:'exception'};}},
  post,
@@ -251,37 +265,78 @@ function reportBlocked(url,decision){
  let shape='<none>';try{if(url)shape=hrefShape(new URL(String(url),location.href).href)||'<none>';}catch(_){}
  post('navBlocked',{shape,decision});
 }
+// The same page posted again within NAV_REPEAT_MS is cancelled without a second `navigate`: Instagram's router can
+// repeat its pushState (for example after the restore popstate below), which would otherwise push the page twice.
+const NAV_REPEAT_MS=1000;let lastNavURL='',lastNavAt=-Infinity;
 function intercept(url){const decision=decide(location.href,url,role);
- if(decision==='native'){try{post('navigate',{url:new URL(url,location.href).href});}catch(_){}return true;}
+ if(decision==='native'){try{const target=new URL(url,location.href).href,t=now();
+  if(target!==lastNavURL||t-lastNavAt>=NAV_REPEAT_MS){lastNavURL=target;lastNavAt=t;post('navigate',{url:target});}}catch(_){}return true;}
  if(decision==='block')reportBlocked(url,'bridge-block');
  return decision==='block';}
-// Instagram's router can render the next page in place around a history change that is cancelled here. The route
-// content (main, its first child, header and first article) is compared with the state at the user's last touch (or at
-// the cancel); if it changed, a popstate for the unchanged location makes Instagram's router render this page again.
-let touchSignature=null,touchAt=-1e9;
-function routeSignature(){const main=document.querySelector('main');return main?[main,main.firstElementChild,main.querySelector('header'),main.querySelector('article')]:[null];}
-function sameSignature(a,b){return a.length===b.length&&a.every((node,i)=>node===b[i]);}
+// Dialogs and menus (share sheet, a post's "…" menu). A link in one that leads to a native push leaves it open under the
+// pushed page, so it is closed after `navigate`: its Close control (an aria-label "Close" or a control reading Close /
+// Cancel), else an Escape key event. The outermost dialog is closed (a menu can sit inside a dialog).
+const DIALOG_SEL='[role="dialog"],[role="menu"],[aria-modal="true"]';
+function outerDialog(node){let dialog=node&&node.closest?node.closest(DIALOG_SEL):null;
+ for(let depth=0;dialog&&depth<6;depth++){const up=dialog.parentElement&&dialog.parentElement.closest?dialog.parentElement.closest(DIALOG_SEL):null;if(!up)break;dialog=up;}
+ return dialog;}
+function dialogCloseControl(dialog){
+ const icon=dialog.querySelector('svg[aria-label="Close"],button[aria-label="Close"],[role="button"][aria-label="Close"]');
+ const control=icon&&icon.closest?icon.closest('button,[role="button"]'):null;if(control)return control;
+ return Array.from(dialog.querySelectorAll('button,[role="button"]')).find(b=>/^(close|cancel)$/i.test(tabText(b)))||null;}
+function closeDialog(dialog){
+ if(!dialog||dialog.isConnected===false)return 'gone';
+ const control=dialogCloseControl(dialog);
+ if(control&&typeof control.click==='function'){control.click();return 'clicked';}
+ let event;const init={key:'Escape',code:'Escape',keyCode:27,which:27,bubbles:true,cancelable:true};
+ try{event=new KeyboardEvent('keydown',init);}catch(_){try{event=new Event('keydown',{bubbles:true,cancelable:true});Object.assign(event,{key:'Escape',code:'Escape'});}catch(_){return 'none';}}
+ try{dialog.dispatchEvent(event);}catch(_){}return 'escape';}
+function closeDialogSoon(dialog){if(dialog)setTimeout(()=>{try{closeDialog(dialog);}catch(_){}},0);}
+// Instagram's router can render the next page in place around a history change that is cancelled here, or open it as an
+// overlay dialog. The route content (main, its first child other than our own inserted nodes, header and first article;
+// on Home only main and its first child, because the feed's header and first article change as it scrolls) and the set
+// of open dialogs are compared with the state at the user's last touch (or at the cancel); if the content changed or a
+// new dialog opened, a popstate for the unchanged location makes Instagram's router render this page again.
+const OWN_NODES='[data-instagram-stories-slot],[data-instagram-caught-up]';
+let touchSignature=null,touchAt=-1e9,touchDialog=null;
+function firstContentChild(main){let child=main.firstElementChild;for(let i=0;child&&i<8&&child.matches&&child.matches(OWN_NODES);i++)child=child.nextElementSibling;return child||null;}
+function routeSignature(){
+ const main=document.querySelector('main')||document.querySelector('[role="main"]');
+ const dialogs=Array.from(document.querySelectorAll('[role="dialog"],[aria-modal="true"]'));
+ if(!main)return {nodes:[null],dialogs};
+ const home=classify(location.pathname).kind==='home';
+ return {nodes:home?[main,firstContentChild(main)]:[main,firstContentChild(main),main.querySelector('header'),main.querySelector('article')],dialogs};}
+function sameSignature(a,b){return a.nodes.length===b.nodes.length&&a.nodes.every((node,i)=>node===b.nodes[i])&&b.dialogs.every(d=>a.dialogs.includes(d));}
 function restoreAfterCancel(){
- const baseline=touchSignature&&now()-touchAt<2000?touchSignature:routeSignature();const state=history.state;
+ const recent=now()-touchAt<2000,baseline=touchSignature&&recent?touchSignature:routeSignature();const state=history.state;
  const frame=f=>typeof requestAnimationFrame==='function'?requestAnimationFrame(f):setTimeout(f,16);
  frame(()=>frame(()=>{if(sameSignature(baseline,routeSignature()))return;let event;
   try{event=new PopStateEvent('popstate',{state});}catch(_){try{event=new Event('popstate');}catch(_){return;}}
   try{window.dispatchEvent(event);}catch(_){}}));}
 for(const name of ['pushState','replaceState']){const original=history[name];history[name]=function(...args){
- if(args[2]!=null&&intercept(args[2])){restoreAfterCancel();return;}const result=original.apply(this,args);afterRouteChange();return result;};}
+ if(args[2]!=null&&intercept(args[2])){
+  // A native push started from a control in a dialog (a menu button that routes in script): close that dialog too.
+  if(touchDialog&&now()-touchAt<2000&&decide(location.href,args[2],role)==='native'){closeDialogSoon(touchDialog);touchDialog=null;}
+  restoreAfterCancel();return;}
+ const result=original.apply(this,args);afterRouteChange();return result;};}
 window.addEventListener('popstate',afterRouteChange);
-for(const type of ['pointerdown','touchstart'])window.addEventListener(type,()=>{touchSignature=routeSignature();touchAt=now();},{capture:true,passive:true});
+for(const type of ['pointerdown','touchstart'])window.addEventListener(type,event=>{touchSignature=routeSignature();touchAt=now();touchDialog=outerDialog(event&&event.target);},{capture:true,passive:true});
 // Links are decided in the window's capturing phase, before any Instagram handler (React listens on its root) can route.
 window.addEventListener('click',event=>{
  if(event.defaultPrevented||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
  const link=event.target&&event.target.closest?event.target.closest('a[href]'):null;if(!link)return;
  const href=link.getAttribute('href');if(!href||href.startsWith('#')||/^javascript:/i.test(href))return;
- if(intercept(link.href||href)){event.preventDefault();event.stopImmediatePropagation();}
+ // An SVG <a> has an SVGAnimatedString `href`, not a string: resolve the attribute instead.
+ const url=typeof link.href==='string'&&link.href?link.href:href;
+ if(intercept(url)){event.preventDefault();event.stopImmediatePropagation();
+  if(decide(location.href,url,role)==='native'){closeDialogSoon(outerDialog(link));touchDialog=null;}}
 },true);
-function afterRouteChange(){postRoute();if(role==='tray')updateViewer();}
+// A new page's title comes from its own header: the previous page's heading is forgotten when the path changes in page.
+let titlePath=location.pathname;
+function afterRouteChange(){if(location.pathname!==titlePath){titlePath=location.pathname;webTitle='';}barFails=0;postRoute();if(role==='tray')updateViewer();}
 
 // Readiness: per-kind probes held for a few frames; a fallback reveals settled pages.
-let readySent=false,readyFrames=0,searchControl=null,searchKey='',searchFrames=0,frameQueued=false;
+let readySent=false,readyKind='',readyFrames=0,searchControl=null,searchKey='',searchFrames=0,frameQueued=false;
 function visible(node){if(!node||!node.getBoundingClientRect)return false;const r=node.getBoundingClientRect();if(!(r.width>0&&r.height>0))return false;if(typeof getComputedStyle!=='function')return true;const css=getComputedStyle(node);return css.display!=='none'&&css.visibility!=='hidden'&&css.opacity!=='0';}
 function probeSearch(complete){
  const control=document.querySelector('input[placeholder*="Search" i],input[aria-label*="Search" i],input[type="search"],[role="combobox"]');
@@ -290,12 +345,17 @@ function probeSearch(complete){
  searchFrames=ok&&control===searchControl&&key===searchKey?searchFrames+1:0;searchControl=control;searchKey=key;
  return searchFrames>=SEARCH_STABLE_FRAMES;
 }
+/** The page's main region: `main`, else `[role="main"]` (inbox, thread and settings pages may have no <main>). */
+function mainRegion(){return document.querySelector('main')||document.querySelector('[role="main"]');}
+/** Whether a node overlaps the document's first viewport (a load-more spinner further down does not hold readiness). */
+function inFirstViewport(node){const r=node.getBoundingClientRect();const y=Number(window.scrollY)||0,h=window.innerHeight||0;
+ const top=r.top+y;return top<h&&top+(r.height||0)>0;}
 function probe(kind){
- const main=document.querySelector('main');const complete=document.readyState==='complete';
- const loading=!!main&&[...main.querySelectorAll('[role="progressbar"],[data-visualcompletion="loading-state"],svg[aria-label^="Loading"]')].some(visible);
+ const main=mainRegion();const complete=document.readyState==='complete';
+ const loading=!!main&&[...main.querySelectorAll('[role="progressbar"],[data-visualcompletion="loading-state"],svg[aria-label^="Loading"]')].some(n=>visible(n)&&inFirstViewport(n));
  const mainMedia=!!main&&!!main.querySelector('img,video');
  return {complete,elapsed:now()-started,loading,mainMedia,
-  loginForm:!!document.querySelector('input[type="password"],input[name="username"]')||loggedOutLanding(),
+  loginForm:loginFields(kind)||loggedOutLanding(kind),
   approvedPosts:kind==='home'?homeFeedShown():0,
   caughtUp:!!document.querySelector('[data-instagram-caught-up]'),
   articles:main?main.querySelectorAll('article').length:0,
@@ -303,11 +363,22 @@ function probe(kind){
   mainContent:!!main&&(mainMedia||(main.textContent||'').trim().length>0),
   searchStable:kind==='search'?probeSearch(complete):false};
 }
+// Login content. Password fields and login links inside dialogs and menus never count (Instagram's "Add account" and
+// "Switch accounts" dialogs on a signed-in page hold both), and outside a login route a signal counts only while the
+// page shows no signed-in chrome (an inbox link or the signed-in avatar in the web tab bar).
+function outsideDialog(node){return !(node&&node.closest&&node.closest(DIALOG_SEL));}
+function anyOutsideDialog(selector){return Array.from(document.querySelectorAll(selector)).some(outsideDialog);}
+function signedInChrome(){
+ if(lastAvatar)return true;
+ return !!document.querySelector('a[href="/direct/inbox/"],a[href^="/direct/inbox/?"],a[href="https://www.instagram.com/direct/inbox/"]');
+}
+function loginSignal(kind,found){return found&&(kind==='login'||!signedInChrome());}
+function loginFields(kind){return loginSignal(kind,anyOutsideDialog('input[type="password"],input[name="username"]'));}
 // Instagram's logged-out landing: placeholder /u/ tab links, a "Log in" button, or a login link without posts.
-function loggedOutLanding(){
+function loggedOutLanding(kind){
  if(document.querySelector('a[href="/u/profile/"],a[href="/u/direct/"]'))return true;
- if(document.querySelector('a[href^="/accounts/login"],a[href^="https://www.instagram.com/accounts/login"]')&&!document.querySelector('article'))return true;
- return [...document.querySelectorAll('button,[role="button"]')].some(b=>/^log in$/i.test((b.textContent||'').trim())&&!(b.closest&&b.closest('[role="menu"],[role="dialog"]')));
+ if(anyOutsideDialog('a[href^="/accounts/login"],a[href^="https://www.instagram.com/accounts/login"]')&&!document.querySelector('article')&&loginSignal(kind,true))return true;
+ return loginSignal(kind,[...document.querySelectorAll('button,[role="button"]')].some(b=>/^log in$/i.test((b.textContent||'').trim())&&outsideDialog(b)));
 }
 function checkReady(){
  frameQueued=false;if(readySent||role!=='page')return;
@@ -315,51 +386,80 @@ function checkReady(){
  const state=probe(kind);
  if(readiness(kind,state))readyFrames++;else readyFrames=0;
  // Login content reports kind "login" whatever the route, so native hides page chrome over it.
- if(readyFrames>=READY_STABLE_FRAMES||(kind==='search'&&readyFrames>0)){readySent=true;postTheme();post('ready',{kind:state.loginForm&&kind!=='settings'?'login':kind});
-  // Stylesheets can restyle the page after first paint without DOM mutations; re-sample the surface.
-  for(const delay of [300,1000,2500])setTimeout(postTheme,delay);return;}
+ if(readyFrames>=READY_STABLE_FRAMES||(kind==='search'&&readyFrames>0)){readySent=true;readyKind=state.loginForm&&kind!=='settings'?'login':kind;
+  // The theme goes first so native colours its surfaces before revealing; sampleTheme re-samples later too.
+  sampleTheme();post('ready',{kind:readyKind});return;}
  if(now()-started<GIVE_UP_MS)queueFrame();
 }
 function queueFrame(){if(frameQueued)return;frameQueued=true;if(typeof requestAnimationFrame==='function')requestAnimationFrame(checkReady);else setTimeout(checkReady,16);}
 
-// Theme: mirror the page background to native surfaces. Sampling (elementsFromPoint plus computed styles) is
-// throttled: on readiness and its delayed re-samples, at once on the first DOM change after a route change, and
-// otherwise on DOM changes at most once per THEME_INTERVAL_MS after the page is ready (the skeleton covers it before).
-const THEME_INTERVAL_MS=500;
-let lastTheme='',themeAt=-Infinity,themeQueued=false,themeRoute='';
+// Theme: mirror the page surface to native surfaces. Sampled (elementsFromPoint plus computed styles) only at readiness
+// and on the first DOM change after a route change, each followed by delayed re-samples (stylesheets can restyle the
+// page after first paint without DOM mutations); never on ordinary DOM changes, so scrolling content cannot become the
+// theme. Content nodes (inside main or [role=main], posts, approved feed cards) are not page surfaces and are skipped,
+// except on login content, whose grey surface layer may sit anywhere (DOM-NOTES Theme).
+const THEME_RESAMPLE_MS=[300,1000,2500];
+let lastTheme='',themeRoute='';
 function routeKey(){return location.pathname+location.search;}
-function postTheme(){if(typeof getComputedStyle!=='function')return;themeAt=now();themeRoute=routeKey();
+function contentNode(node){
+ if(!node||!node.closest)return false;
+ if(node.closest('article,[data-following-approved]'))return true;
+ const parent=node.parentElement;return !!(parent&&parent.closest&&parent.closest('main,[role="main"]'));}
+function postTheme(){if(typeof getComputedStyle!=='function')return;themeRoute=routeKey();
  // The visible full-width surface at the top of the viewport (it meets the native status bar), then body/html.
  // elementsFromPoint returns the whole stack, including fixed background layers that are not ancestors.
- const width=window.innerWidth||0;
+ const width=window.innerWidth||0,login=readyKind==='login'||classify(location.pathname).kind==='login';
+ const surface=node=>login||!contentNode(node);
  const stack=typeof document.elementsFromPoint==='function'?document.elementsFromPoint(width/2,2):[];
- const nodes=stack.filter(node=>{const r=node.getBoundingClientRect?node.getBoundingClientRect():null;return r&&r.width>=width*0.9;}).slice(0,16);
- const covers=node=>{const r=node.getBoundingClientRect?node.getBoundingClientRect():null;return !!r&&r.width>=width*0.9&&r.top<=2&&r.bottom>2;};
+ const nodes=stack.filter(node=>{const r=node.getBoundingClientRect?node.getBoundingClientRect():null;return r&&r.width>=width*0.9&&surface(node);}).slice(0,16);
+ const covers=node=>{const r=node.getBoundingClientRect?node.getBoundingClientRect():null;return !!r&&r.width>=width*0.9&&r.top<=2&&r.bottom>2&&surface(node);};
  const rgb=surfaceRGB([...nodes,document.body,document.documentElement],node=>getComputedStyle(node),covers);
  if(rgb){const key=rgb.join(',');if(key!==lastTheme){lastTheme=key;post('theme',{backgroundRGB:rgb});}}}
-function requestTheme(){
- if(!readySent)return;
- if(routeKey()!==themeRoute){postTheme();return;}
- if(themeQueued)return;
- const wait=themeAt+THEME_INTERVAL_MS-now();
- if(wait<=0){postTheme();return;}
- themeQueued=true;setTimeout(()=>{themeQueued=false;postTheme();},wait);
-}
+/** Samples now and after each THEME_RESAMPLE_MS delay. */
+function sampleTheme(){postTheme();for(const delay of THEME_RESAMPLE_MS)setTimeout(postTheme,delay);}
+function requestTheme(){if(readySent&&routeKey()!==themeRoute)sampleTheme();}
 
 // Web chrome: mark Instagram's tab bar, top bar and app banners so NativeSkin.css hides them.
 function pathOf(a){try{const u=new URL(a.getAttribute('href'),location.href);return official(u.href)?u.pathname:null;}catch(_){return null;}}
 /** Whether a node sits inside a dialog (share sheet, story composer, menu): the page's own chrome never lives there, so a dialog's
     full-width header (Back / title) or link must not be taken for the top bar or tab bar and hidden. */
 function inDialog(node){return !!(node&&node.closest&&node.closest('[role="dialog"],[aria-modal="true"]'));}
+/** Whether a subtree holds a rendered text entry (a comment or message composer): an input (not hidden, file, checkbox
+    or radio), textarea, contenteditable, form or textbox with a non-zero rect that is displayed. Hidden or zero-size
+    fields (Instagram keeps display:none forms in some bars) do not count. */
+const COMPOSER_SEL='input,textarea,[contenteditable],form,[role="textbox"]';
+function holdsComposer(node){
+ if(!node||typeof node.querySelectorAll!=='function')return false;
+ for(const el of node.querySelectorAll(COMPOSER_SEL)){
+  const type=String(el.getAttribute('type')||'').toLowerCase();
+  if(String(el.tagName).toLowerCase()==='input'&&(type==='hidden'||type==='file'||type==='checkbox'||type==='radio'))continue;
+  if(el.getAttribute('contenteditable')==='false')continue;
+  if(visible(el))return true;
+ }
+ return false;
+}
+/** Layout-free check for a marked (display:none) tab bar: a textarea, editable or textbox that Instagram itself does not
+    hide (no display:none / visibility:hidden up to the bar). Plain inputs are left out here, so the zero-size hidden
+    inputs some bars carry cannot unmark the bar on one scan and let the climb mark it again on the next. */
+function markedHoldsComposer(bar){
+ if(typeof bar.querySelectorAll!=='function'||typeof getComputedStyle!=='function')return false;
+ for(const el of bar.querySelectorAll('textarea,[contenteditable="true"],[contenteditable=""],[role="textbox"]')){
+  let shown=true;for(let node=el;node&&node!==bar;node=node.parentElement){const css=getComputedStyle(node);if(css.display==='none'||css.visibility==='hidden'){shown=false;break;}}
+  if(shown)return true;}
+ return false;
+}
 function findTabBar(){
- const marked=document.querySelector('[data-native-hidden="tabbar"]');if(marked)return marked;
+ const marked=document.querySelector('[data-native-hidden="tabbar"]');
+ // A composer rendered into the marked wrapper later: unmark it and climb again (the climb then stops below it).
+ if(marked){if(!markedHoldsComposer(marked))return marked;marked.removeAttribute('data-native-hidden');}
  const height=window.innerHeight||0;
  for(const seed of document.querySelectorAll('a[href="/explore/"],a[href="https://www.instagram.com/explore/"]')){
   if(inDialog(seed))continue;
-  // The outermost bar-sized wrapper, so the bar's own border and background go too.
+  // The outermost bar-sized wrapper, so the bar's own border and background go too. The climb stops at a wrapper that
+  // also holds a composer ("Add a comment…" sharing a fixed bottom wrapper with the nav): only the nav subtree is marked.
   let best=null,node=seed.parentElement;
   for(let depth=0;node&&depth<8&&node!==document.body;depth++,node=node.parentElement){
-   if(node.querySelector('main,article'))break;
+   if(node.querySelector('main,article')||holdsComposer(node))break;
    const r=node.getBoundingClientRect();
    if(!(r.height>0&&r.height<130&&r.top>height*0.6))continue;
    if([...node.querySelectorAll('a[href]')].map(pathOf).includes('/'))best=node;
@@ -368,14 +468,17 @@ function findTabBar(){
  }
  return null;
 }
-function findTopBar(){
- const marked=document.querySelector('[data-native-hidden="header"]');if(marked)return marked;
+const TOP_BAR_MARKED='[data-native-hidden="header"],[data-native-top-bar]';
+function findTopBar(kind){
+ const marked=document.querySelector(TOP_BAR_MARKED);if(marked)return marked;
  const width=window.innerWidth||0;
+ // A thread's header holds the contact's story ring link: on threads a story link does not stop the climb.
+ const stop='main,article,input,textarea,[role="combobox"]'+(kind==='thread'?'':',a[href^="/stories/"]');
  for(const seed of document.querySelectorAll('svg[aria-label="Instagram"],svg[aria-label="Back"],[aria-label="Back"]')){
   if(inDialog(seed))continue;
   let best=null,node=seed.parentElement;
   for(let depth=0;node&&depth<8&&node!==document.body;depth++,node=node.parentElement){
-   if(node.querySelector('main,article,input,textarea,[role="combobox"],a[href^="/stories/"]'))break;
+   if(node.querySelector(stop))break;
    const r=node.getBoundingClientRect();
    if(r.top<=2&&r.width>=width*0.9&&r.height>=30&&r.height<=90)best=node;
   }
@@ -383,10 +486,90 @@ function findTopBar(){
  }
  return null;
 }
+/* Top bar actions (A2). A pushed page's native header has only a back chevron and a title, so a web top bar that also
+   holds actions (New message "Chat"/"Next", a thread's call and info buttons, another profile's "…" menu, a settings
+   "Done") is not hidden whole. Plans:
+   - hide:    no action besides back and title, or a bar whose actions native replaces (the Home wordmark header, the
+              inbox header, the own-profile bar without a back control) -> data-native-hidden="header" (as before);
+   - partial: data-native-top-bar="partial" on the bar; every branch that holds no action (back control, title, avatar)
+              gets data-native-top-bar-hidden; each action gets data-native-top-bar-action. The bar stays in place
+              (its spacer is kept) as a transparent strip, the hidden branches keep their layout so the actions stay
+              where Instagram put them (the right-hand side);
+   - kept:    data-native-top-bar="kept", the whole bar stays visible: its structure is ambiguous (no back control
+              found among its controls, or more than TOP_BAR_MAX_ACTIONS actions).
+   NativeSkin.css cannot be edited from this package, so the partial plan sets minimal inline styles (topBarStyle)
+   that a CSS rule keyed on these attributes should replace. */
+const TOP_BAR_CONTROLS='a[href],button,[role="button"],[role="link"]';
+const TOP_BAR_BACK='[aria-label="Back"],[aria-label="Go back"],[aria-label="Close"]';
+const TOP_BAR_BACK_LABEL=/^(back|go back|close)$/i;
+const TOP_BAR_MAX_ACTIONS=4;
+const TOP_BAR_STYLES={bar:{'background-color':'transparent','border-color':'transparent','box-shadow':'none','pointer-events':'none'},hidden:{visibility:'hidden'},action:{'pointer-events':'auto'}};
+function topBarStyle(node,which,on){
+ const style=node&&node.style;if(!style||typeof style.setProperty!=='function')return;
+ for(const [name,value] of Object.entries(TOP_BAR_STYLES[which])){
+  if(on)style.setProperty(name,value,'important');else if(typeof style.removeProperty==='function')style.removeProperty(name);}
+}
+function isBackControl(control){
+ return TOP_BAR_BACK_LABEL.test(control.getAttribute('aria-label')||'')||!!control.querySelector(TOP_BAR_BACK);}
+function isTitleControl(control){
+ if(control.querySelector('h1,h2,[role="heading"]'))return true;
+ // A thread's contact link (profile) and story ring link are part of the title block.
+ if(String(control.tagName).toLowerCase()!=='a')return false;
+ const path=pathOf(control),kind=path?classify(path).kind:'';return kind==='profile'||kind==='stories';}
+function topBarPlan(bar,kind){
+ if(typeof bar.querySelectorAll!=='function'||kind==='home'||kind==='inbox'||bar.querySelector('svg[aria-label="Instagram"]'))return {mode:'hide'};
+ // Rendered by Instagram: no display:none / visibility:hidden between the control and the bar. Rects are not used,
+ // because a bar this code already hid (display:none) is re-planned on later scans.
+ // Inside a branch we hid ourselves (inline visibility:hidden, inherited), only display counts.
+ const rendered=control=>{if(typeof getComputedStyle!=='function')return true;
+  const ours=!!(control.closest&&control.closest('[data-native-top-bar-hidden]'));
+  for(let node=control;node&&node!==bar;node=node.parentElement){
+   const css=getComputedStyle(node);if(css.display==='none'||(!ours&&css.visibility==='hidden'))return false;}
+  return true;};
+ const all=Array.from(bar.querySelectorAll(TOP_BAR_CONTROLS)).filter(rendered);
+ const controls=all.filter(c=>!all.some(o=>o!==c&&o.contains(c)));
+ const back=controls.filter(isBackControl),actions=controls.filter(c=>!back.includes(c)&&!isTitleControl(c));
+ if(!actions.length)return {mode:'hide'};
+ // Controls are outermost, so an action never wraps the back control or the heading (those are back / title controls).
+ if(!back.length||actions.length>TOP_BAR_MAX_ACTIONS)return {mode:'kept'};
+ const hidden=[];
+ (function collect(node){for(const child of Array.from(node.children||[])){
+  if(actions.includes(child))continue;
+  if(actions.some(a=>child.contains(a)))collect(child);else hidden.push(child);}})(bar);
+ return {mode:'partial',hidden,actions};
+}
+/** Removes partial/kept marks and inline styles from a bar and its descendants. */
+function clearTopBar(bar){
+ if(!bar)return;
+ if(bar.getAttribute('data-native-top-bar')!==null){bar.removeAttribute('data-native-top-bar');topBarStyle(bar,'bar',false);}
+ if(typeof bar.querySelectorAll!=='function')return;
+ for(const node of bar.querySelectorAll('[data-native-top-bar-hidden]')){node.removeAttribute('data-native-top-bar-hidden');topBarStyle(node,'hidden',false);}
+ for(const node of bar.querySelectorAll('[data-native-top-bar-action]')){node.removeAttribute('data-native-top-bar-action');topBarStyle(node,'action',false);}
+}
+/** Applies the bar's plan; re-planned on every scan so a bar whose actions render late switches plan. Returns the plan mode. */
+function applyTopBar(bar,kind){
+ const plan=topBarPlan(bar,kind);
+ if(plan.mode==='hide'){clearTopBar(bar);if(bar.getAttribute('data-native-hidden')!=='header')bar.setAttribute('data-native-hidden','header');return plan.mode;}
+ if(bar.getAttribute('data-native-hidden')==='header')bar.removeAttribute('data-native-hidden');
+ if(plan.mode==='kept'){clearTopBar(bar);bar.setAttribute('data-native-top-bar','kept');return plan.mode;}
+ if(bar.getAttribute('data-native-top-bar')!=='partial')bar.setAttribute('data-native-top-bar','partial');
+ topBarStyle(bar,'bar',true);
+ for(const node of bar.querySelectorAll('[data-native-top-bar-hidden]'))if(!plan.hidden.includes(node)){node.removeAttribute('data-native-top-bar-hidden');topBarStyle(node,'hidden',false);}
+ for(const node of bar.querySelectorAll('[data-native-top-bar-action]'))if(!plan.actions.includes(node)){node.removeAttribute('data-native-top-bar-action');topBarStyle(node,'action',false);}
+ for(const node of plan.hidden){tabSet(node,'data-native-top-bar-hidden');topBarStyle(node,'hidden',true);}
+ for(const node of plan.actions){tabSet(node,'data-native-top-bar-action');topBarStyle(node,'action',true);}
+ return plan.mode;
+}
+// App banners. The text test reads every link and button, so a full scan runs at most every BANNER_INTERVAL_MS (one
+// trailing scan picks up a skipped change), and controls already read with non-empty text are not read again.
+const BANNER_TEXT=/^(open( in)? (the )?app|use the app|get the app|open instagram)$/i,BANNER_INTERVAL_MS=1000;
+let bannerAt=-Infinity,bannerTimer=0;const bannerChecked=new WeakSet();
 function findBanners(){
  const found=[];
  for(const control of document.querySelectorAll('a,button,[role="button"]')){
-  if(!/^(open( in)? (the )?app|use the app|get the app|open instagram)$/i.test((control.textContent||'').trim()))continue;
+  if(bannerChecked.has(control))continue;
+  const text=(control.textContent||'').trim();
+  if(!BANNER_TEXT.test(text)){if(text)bannerChecked.add(control);continue;}
   let node=control;
   for(let depth=0;node&&depth<6&&node!==document.body;depth++,node=node.parentElement){
    if(node.querySelector('main,article,input[type="password"]'))break;
@@ -396,14 +579,32 @@ function findBanners(){
  }
  return found;
 }
+function runBanners(){bannerAt=now();for(const banner of findBanners())if(!banner.hasAttribute('data-native-hidden'))banner.setAttribute('data-native-hidden','banner');}
+function scanBanners(){
+ const t=now();
+ if(t>bannerAt&&t-bannerAt<BANNER_INTERVAL_MS){
+  if(!bannerTimer){let fired=false;const id=setTimeout(()=>{fired=true;bannerTimer=0;runBanners();},BANNER_INTERVAL_MS-(t-bannerAt)+1);if(!fired)bannerTimer=id||-1;}
+  return;}
+ runBanners();
+}
 
 // Following-feed web bar (Home only): the variant's top bar has no wordmark or Back icon, so findTopBar misses it. It shows
 // when the native header collapses (scroll) and in the pull-to-refresh gap. Seeds on the "Following" label, then on
 // whatever fixed/sticky full-width bar sits at the viewport top. Marked "following-bar" (not "header", which would stop
 // findTopBar from finding the wordmark header). Selector notes: docs/DOM-NOTES.md.
 const BAR_STOP='main,article,[role="combobox"],a[href^="/stories/"],a[href^="https://www.instagram.com/stories/"],[data-following-approved],[data-instagram-stories-slot],img,video';
-const BAR_SKIP='article,[data-following-approved],[role="dialog"],[role="menu"],[data-native-hidden]';
-let followingBar=null,lastBarSearch=-Infinity,lastBarProbe=-Infinity,barTimer=0;
+const BAR_SKIP='article,[data-following-approved],[role="dialog"],[role="menu"],[aria-modal="true"],[data-native-hidden]';
+let followingBar=null,lastBarSearch=-Infinity,lastBarProbe=-Infinity,barTimer=0,barFails=0;
+// Search throttle: 300 ms, backing off to 2 s after five searches in a row found nothing (reset on a route change).
+function barInterval(){return barFails<5?300:Math.min(2000,300*2**(barFails-4));}
+/** Subtrees outside <main> (the label seed never matches inside the feed, so the search skips its many spans and divs). */
+function barLabelRoots(){
+ const main=document.querySelector('main');if(!main||!document.body)return [document];
+ const roots=[];
+ (function visit(node,depth){for(const child of Array.from(node.children||[])){
+  if(child===main)continue;if(child.contains(main)){if(depth<24)visit(child,depth+1);}else roots.push(child);}})(document.body,0);
+ return roots;
+}
 // A subtree blocks the Following-bar match when it holds a stop element or a RENDERED text field (hidden / zero-size inputs,
 // e.g. the display:none forms inside the observed bar, do not block).
 function barBlocked(node){
@@ -440,6 +641,8 @@ function findFollowingBarByPoint(){
  for(const y of [2,20]){
   let stack;try{stack=document.elementsFromPoint(width/2,y)||[];}catch(_){stack=[];}
   for(const el of stack){
+   // A sticky header inside a dialog or menu (or a post) is never the feed's bar.
+   if(el.closest&&el.closest(BAR_SKIP))continue;
    let node=el;
    for(let depth=0;node&&depth<8&&node!==document.body&&node!==document.documentElement;depth++,node=node.parentElement){
     if(barBlocked(node))break;
@@ -476,8 +679,8 @@ function findFollowingBar(){
  for(const nav of document.querySelectorAll(NAV_SEL)){
   if(navOk(nav))return markFollowingBar(nav);
  }
- const seeds=[];
- for(const el of document.querySelectorAll('span,h1,h2,p,div,[aria-label="Following"]')){
+ const seeds=[],LABEL_SEL='span,h1,h2,p,div,[aria-label="Following"]';
+ for(const root of barLabelRoots())for(const el of [...(root.matches&&root.matches(LABEL_SEL)?[root]:[]),...root.querySelectorAll(LABEL_SEL)]){
   if(el.getAttribute('aria-label')==='Following'){seeds.push(el);continue;}
   if(el.children&&el.children.length===0&&(el.textContent||'').trim()==='Following')seeds.push(el);
  }
@@ -496,13 +699,13 @@ function findFollowingBar(){
 function scanFollowingBar(){
  if(!layout.hideChrome||!isHome())return;
  if(followingBar&&followingBar.isConnected&&followingBar.getAttribute('data-native-hidden')==='following-bar'){followingBar=upgradeToNav(followingBar);return;}
- const t=now();
- if(t>lastBarSearch&&t-lastBarSearch<300){
-  if(!barTimer)barTimer=setTimeout(()=>{barTimer=0;scanFollowingBar();},Math.max(0,300-(t-lastBarSearch))+1);
+ const t=now(),interval=barInterval();
+ if(t>lastBarSearch&&t-lastBarSearch<interval){
+  if(!barTimer)barTimer=setTimeout(()=>{barTimer=0;scanFollowingBar();},Math.max(0,interval-(t-lastBarSearch))+1);
   return;
  }
  lastBarSearch=t;
- findFollowingBar();
+ barFails=findFollowingBar()?0:barFails+1;
 }
 function probeFollowingBar(){
  if(!layout.hideChrome||!isHome()||(followingBar&&followingBar.isConnected))return;
@@ -571,13 +774,13 @@ function scanChrome(){
   }
  }
  if(layout.hideChrome&&!FLOW_KINDS.has(kind)){
-  const header=findTopBar();
-  if(header){if(header.getAttribute('data-native-hidden')!=='header')header.setAttribute('data-native-hidden','header');
+  const header=findTopBar(kind);
+  if(header){applyTopBar(header,kind);
    const heading=header.querySelector('h1,h2,[role="heading"]');const text=(heading&&heading.textContent||'').trim();
    if(text&&text.length<=80&&text!==webTitle){webTitle=text;postRoute();}}
   scanFollowingBar();
- }
- for(const banner of findBanners())if(!banner.hasAttribute('data-native-hidden'))banner.setAttribute('data-native-hidden','banner');
+ }else for(const bar of document.querySelectorAll('[data-native-top-bar]'))clearTopBar(bar); // web chrome shown: no inline styles stay behind
+ scanBanners();
  scanStoriesRow();
  scanDialogs();
 }
@@ -794,7 +997,12 @@ function tabScanActivity(){
    if(r.width>=width*0.85&&r.height>=40&&r.height<=150){row=node;break;}
   }
   if(!row)continue;
-  tabSet(row,'data-native-activity-row');tabSet(link,'data-native-activity-avatar');tabZoom(link,img,44);
+  tabSet(row,'data-native-activity-row');tabSet(link,'data-native-activity-avatar');
+  // Zoom the avatar block only: the link itself when it is avatar-sized, else the picture's own block (a link that
+  // wraps the whole row must not scale the row).
+  const size=tabRect(img).width,box=tabRect(link);
+  const block=size>0&&box.width<=size*1.4&&box.height<=size*1.4?link:tabAvatarBlock(img,link)||img;
+  tabZoom(block,img,44);
   for(const other of row.querySelectorAll('a[href]')){if(other===link)continue;
    if(/\/(p|reel)\//.test(other.getAttribute('href')||'')&&other.querySelector('img'))tabSet(other,'data-native-activity-thumb');
    else if(tabHandle(other)&&!other.querySelector('img'))tabSet(other,'data-native-activity-user');}
@@ -859,10 +1067,11 @@ function tabScanProfileTopBar(){
  if(!layout.hideChrome)return;const width=window.innerWidth||0;
  for(const seed of document.querySelectorAll('svg[aria-label]')){
   if(!TAB_TOP_BAR_SEED.test(seed.getAttribute('aria-label')||''))continue;
-  if(seed.closest('[data-native-profile-header],[role="dialog"],main header'))continue;
+  // A bar scanChrome kept visible or partly visible (another profile's Back + "…" bar) is never hidden whole here.
+  if(seed.closest('[data-native-profile-header],[role="dialog"],main header,[data-native-top-bar]'))continue;
   let best=null,node=seed.parentElement;
   for(let depth=0;node&&depth<8&&node!==document.body;depth++,node=node.parentElement){
-   if(node.querySelector('main,article,input,[role="tablist"],img[alt*="profile picture" i],[data-native-profile-header]'))break;
+   if(node.querySelector('main,article,input,[role="tablist"],img[alt*="profile picture" i],[data-native-profile-header],[data-native-top-bar]'))break;
    const r=tabRect(node);if(r.top<=2&&r.width>=width*0.9&&r.height>=30&&r.height<=90)best=node;
   }
   if(best){tabSet(best,'data-native-hidden','header');break;}
