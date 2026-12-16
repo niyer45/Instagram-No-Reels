@@ -57,40 +57,48 @@ function withBar(children,extra=()=>{}){
 const actionOf=p=>p.html.querySelectorAll('[data-native-top-bar-action]');
 const hiddenOf=p=>p.html.querySelectorAll('[data-native-top-bar-hidden]');
 
-test('New message: Back and the title are hidden, "Chat" stays visible and tappable in a transparent strip',()=>{
+const headerActions=p=>JSON.parse(JSON.stringify((p.of('headerActions').at(-1)||{actions:[]}).actions));
+test('New message: "Chat" moves to the native header; the bar is hidden whole and its strip collapses',()=>{
  const p=page('/direct/new/',withBar(()=>[backButton(),h('h1',{},[],{text:'New message',...rect(10,140,110,24)}),h('div',{role:'button'},[],{text:'Chat',...rect(8,330,50,28)})]));
- assert.equal(mark(p.bar),null,'the bar is not hidden whole');
- assert.equal(p.bar.getAttribute('data-native-top-bar'),'partial');
  const chat=p.bar.children[2];
- assert.deepEqual(actionOf(p),[chat]);
- assert.deepEqual(hiddenOf(p),[p.bar.children[0],p.bar.children[1]]);
+ assert.equal(mark(p.bar),null);assert.equal(p.bar.getAttribute('data-native-top-bar'),'native');
+ assert.equal(actionOf(p).length,0);assert.equal(hiddenOf(p).length,0);
+ assert.deepEqual(headerActions(p),[{id:chat.getAttribute('data-native-action'),kind:'chat',disabled:false}]);
+ assert.equal(p.window.__instagram.headerAction(chat.getAttribute('data-native-action')),true);assert.equal(chat.clicked,1);
+ assert.equal(p.window.__instagram.headerAction('h999'),false);assert.equal(p.window.__instagram.headerAction('x"]'),false);
  // NativeSkin.css styles the marks; the script sets no inline styles.
  for(const node of [p.bar,...p.bar.descendants()])assert.deepEqual(Object.keys(node.style).filter(k=>k!=='priorities'&&typeof node.style[k]!=='function'),[],'no inline styles');
- assert.equal(p.spacer.getAttribute('data-native-header-spacer'),null,'the strip keeps its reserved height');
+ assert.equal(p.spacer.getAttribute('data-native-header-spacer'),'','the reserved strip collapses');
  assert.equal(p.of('route').at(-1).title,'New message','the native header still gets the title');
- assert.equal(p.html.querySelector('[data-native-hidden]'),null);
+});
+test('a bar with an action native has no button for stays partial: back and title hidden, the action visible',()=>{
+ const p=page('/direct/new/',withBar(()=>[backButton(),h('h1',{},[],{text:'New message',...rect(10,140,110,24)}),h('div',{role:'button'},[],{text:'Edit',...rect(8,330,50,28)})]));
+ assert.equal(p.bar.getAttribute('data-native-top-bar'),'partial');
+ assert.deepEqual(actionOf(p),[p.bar.children[2]]);assert.deepEqual(hiddenOf(p),[p.bar.children[0],p.bar.children[1]]);
+ assert.equal(p.spacer.getAttribute('data-native-header-spacer'),null,'the strip keeps its reserved height');
+ assert.deepEqual(headerActions(p),[]);
 });
 
-test('thread: back, contact link and story ring are hidden; call and info buttons stay',()=>{
+test('thread: call and info buttons move to the native header in order; the bar is hidden whole',()=>{
  const p=page('/direct/t/123/',withBar(()=>[
   h('a',{href:'/direct/inbox/'},[h('svg',{'aria-label':'Back'})],rect(6,4,32,32)),
   h('div',{},[h('a',{href:'/stories/bob/'},[h('img',{alt:'x'},[],rect(6,44,32,32))],rect(6,44,32,32)),h('a',{href:'/bob/'},[h('span',{},[],{text:'Bob'})],rect(10,84,120,24))],rect(4,40,180,36)),
-  h('div',{},[h('div',{role:'button','aria-label':'Audio call'},[h('svg',{})],rect(8,270,28,28)),h('div',{role:'button','aria-label':'Video call'},[h('svg',{})],rect(8,310,28,28)),h('div',{role:'button','aria-label':'Conversation information'},[h('svg',{})],rect(8,350,28,28))],rect(4,260,130,36)),
+  h('div',{},[h('div',{role:'button','aria-label':'Audio call'},[h('svg',{})],rect(8,270,28,28)),h('div',{role:'button','aria-label':'Video call'},[h('svg',{})],rect(8,310,28,28)),h('div',{role:'button'},[h('svg',{'aria-label':'Conversation information'})],rect(8,350,28,28))],rect(4,260,130,36)),
  ]));
- assert.equal(mark(p.bar),null,'a story ring in the header no longer leaves the whole bar alone or hides it');
- assert.equal(p.bar.getAttribute('data-native-top-bar'),'partial');
- assert.equal(actionOf(p).length,3);
- assert.deepEqual(hiddenOf(p),[p.bar.children[0],p.bar.children[1]]);
- assert.equal(p.bar.children[2].getAttribute('data-native-top-bar-hidden'),null);
+ assert.equal(mark(p.bar),null);assert.equal(p.bar.getAttribute('data-native-top-bar'),'native');
+ assert.deepEqual(headerActions(p).map(a=>a.kind),['audioCall','videoCall','info']);
+ const info=p.bar.children[2].children[2];
+ assert.equal(p.window.__instagram.headerAction(info.getAttribute('data-native-action')),true);assert.equal(info.clicked,1);
+ p.scan();p.scan();assert.equal(p.of('headerActions').length,1,'reported once while unchanged');
 });
 
-test('another profile: the "…" Options button stays, and the Tabs region does not hide that bar whole',()=>{
+test('another profile bar with "…": the action moves to the native header, and the Tabs region does not hide that bar as the own-profile bar',()=>{
  const p=page('/bob/',withBar(()=>[backButton(),h('h2',{},[],{text:'bob',...rect(10,150,60,24)}),h('div',{role:'button'},[h('svg',{'aria-label':'Options'})],rect(8,350,28,28))]));
  assert.equal(mark(p.bar),null);
- assert.equal(p.bar.getAttribute('data-native-top-bar'),'partial');
- assert.deepEqual(actionOf(p),[p.bar.children[2]]);
+ assert.equal(p.bar.getAttribute('data-native-top-bar'),'native');
+ assert.deepEqual(headerActions(p).map(a=>a.kind),['more']);
  p.scan();p.scan();
- assert.equal(mark(p.bar),null,'stable over later scans');assert.equal(actionOf(p).length,1);
+ assert.equal(mark(p.bar),null,'stable over later scans');
  assert.equal(p.window.__instagramTabs.switchAccount(),false);
 });
 
@@ -109,25 +117,26 @@ test('an ambiguous bar stays visible whole rather than hiding controls',()=>{
  const bare=page('/accounts/edit/',withBar(()=>[h('svg',{'aria-label':'Back'},[],rect(10,8,24,24)),h('h1',{},[],{text:'Edit profile'}),h('div',{role:'button'},[],{text:'Done',...rect(8,340,40,28)})]));
  assert.equal(mark(bare.bar),null);assert.equal(bare.bar.getAttribute('data-native-top-bar'),'kept');
  // A control holding the heading is the title control, not an action.
- const wrap=page('/accounts/edit/',withBar(()=>[backButton(),h('div',{role:'button'},[h('h1',{},[],{text:'Edit profile'}),h('span',{},[],{text:'Done'})],rect(4,60,320,36)),h('div',{role:'button'},[],{text:'Done',...rect(8,340,40,28)})]));
- // The heading is inside a control, so that control is the title; the remaining "Done" is a plain action: partial.
+ const wrap=page('/accounts/edit/',withBar(()=>[backButton(),h('div',{role:'button'},[h('h1',{},[],{text:'Edit profile'}),h('span',{},[],{text:'Done'})],rect(4,60,320,36)),h('div',{role:'button'},[],{text:'Edit',...rect(8,340,40,28)})]));
+ // The heading is inside a control, so that control is the title; the remaining "Edit" (no native button) is a plain action: partial.
  assert.equal(wrap.bar.getAttribute('data-native-top-bar'),'partial');
  // Too many actions.
  const many=page('/accounts/edit/',withBar(()=>[backButton(),...[1,2,3,4,5].map(i=>h('div',{role:'button'},[h('svg',{})],rect(8,100+i*40,28,28)))]));
  assert.equal(mark(many.bar),null);assert.equal(many.bar.getAttribute('data-native-top-bar'),'kept');
  assert.equal(hiddenOf(many).length,0);
  // An action that wraps the back control.
- const nested=page('/accounts/edit/',withBar(()=>[h('div',{role:'button'},[h('div',{},[h('svg',{'aria-label':'Back'})],rect(8,8,28,28)),h('span',{},[],{text:'Done'})],rect(4,4,382,36)),h('div',{role:'button'},[],{text:'Next',...rect(8,340,40,28)})]));
+ const nested=page('/accounts/edit/',withBar(()=>[h('div',{role:'button'},[h('div',{},[h('svg',{'aria-label':'Back'})],rect(8,8,28,28)),h('span',{},[],{text:'Done'})],rect(4,4,382,36)),h('div',{role:'button'},[],{text:'Edit',...rect(8,340,40,28)})]));
  assert.equal(nested.bar.getAttribute('data-native-top-bar'),'partial','the outer back-labelled control is the back control');
 });
 
-test('a bar whose action renders late switches from hidden to partial; web chrome shown clears the marks',()=>{
+test('a bar whose action renders late switches from hidden to native; web chrome shown clears the marks and the actions',()=>{
  const p=page('/direct/new/',withBar(()=>[backButton(),h('h1',{},[],{text:'New message',...rect(10,140,110,24)})]));
  assert.equal(mark(p.bar),'header');
- const chat=h('div',{role:'button'},[],{text:'Chat',...rect(8,330,50,28)});p.bar.appendChild(chat);p.scan();
- assert.equal(mark(p.bar),null);assert.equal(p.bar.getAttribute('data-native-top-bar'),'partial');assert.deepEqual(actionOf(p),[chat]);
+ const chat=h('div',{role:'button','aria-disabled':'true'},[],{text:'Chat',...rect(8,330,50,28)});p.bar.appendChild(chat);p.scan();
+ assert.equal(mark(p.bar),null);assert.equal(p.bar.getAttribute('data-native-top-bar'),'native');
+ assert.deepEqual(headerActions(p).map(a=>[a.kind,a.disabled]),[['chat',true]]);
  p.window.__instagram.layout({hideChrome:false});p.scan();
- assert.equal(p.bar.getAttribute('data-native-top-bar'),null);assert.equal(hiddenOf(p).length,0);assert.equal(actionOf(p).length,0);
+ assert.equal(p.bar.getAttribute('data-native-top-bar'),null);assert.equal(chat.getAttribute('data-native-action'),null);assert.deepEqual(headerActions(p),[]);
 });
 
 test('NativeSkin.css styles the partial top bar marks, only while web chrome is hidden',()=>{
@@ -142,7 +151,7 @@ test('re-planning does not depend on layout: a bar hidden by the skin (zero rect
  assert.equal(mark(p.bar),'header');
  // The skin now hides the bar: every rect inside it is zero. A late action still switches the plan.
  for(const node of [p.bar,...p.bar.descendants()])node.rect={top:0,left:0,width:0,height:0};
- p.bar.appendChild(h('div',{role:'button'},[],{text:'Chat'}));p.scan();
+ p.bar.appendChild(h('div',{role:'button'},[],{text:'Edit'}));p.scan();
  assert.equal(p.bar.getAttribute('data-native-top-bar'),'partial');
  // The skin's visibility:hidden on our hidden branch is inherited by the back control: it is still the back control.
  p.bar.children[0].css.visibility='hidden';p.bar.children[0].children[0].css.visibility='hidden';p.scan();

@@ -26,20 +26,21 @@ test('the own-profile bar found through a hidden Back glyph is hidden whole, and
  assert.equal(p.bar.getAttribute('data-native-top-bar'),null,'not kept');
  assert.equal(p.window.__instagramTabs.switchAccount(),true);assert.equal(p.chevron.clicked,1);
 });
-test('another profile\'s bar with a back control is not taken for the own-profile bar',()=>{
+test('another profile\'s bar with a back control is not taken for the own-profile bar (its "…" goes native)',()=>{
  const p=page('/bob/',(body,api)=>{
   api.bar=h('div',{},[h('div',{role:'button'},[h('svg',{'aria-label':'Back'})],rect(4,6,32,32)),h('h1',{},[],{text:'bob',...rect(10,150,60,24)}),
    h('div',{role:'button'},[h('svg',{'aria-label':'Options'})],rect(8,350,28,28))],{...rect(0,0,390,44),css:{position:'fixed'}});
   body.appendChild(api.bar);body.appendChild(h('main',{},[],{text:'x',...rect(44,0,390,700)}));
  });
- assert.equal(p.bar.getAttribute('data-native-top-bar'),'partial');
+ assert.equal(p.bar.getAttribute('data-native-top-bar'),'native');assert.equal(p.bar.getAttribute('data-native-hidden'),null);
 });
 
 // --- Items 2 and 9: profile header and grid ---
 function profile({own=false,reels=true}={}){
  return (body,api)=>{
   const img=h('img',{alt:own?'Change profile photo':"bob's profile picture"},[],rect(34,16,77,77));
-  api.options=h('div',{role:'button'},[h('svg',{'aria-label':'Options'})],rect(32,230,32,32));
+  // The glyph carries its own <title> text, as on the simulator.
+  api.options=h('div',{role:'button'},[h('svg',{'aria-label':'Options'},[h('title',{},[],{text:'Options'})])],rect(32,230,32,32));
   api.nameBlock=h('div',{},[h('a',{href:'/bob/'},[h('h2',{},[h('span',{},[],{text:own?'me':'bob'})],rect(38,134,76,20))]),h('div',{},[h('svg',{'aria-label':'Verified'})])],rect(32,134,96,32));
   const row=h('div',{},own?[api.nameBlock]:[api.nameBlock,api.options],rect(32,134,128,32));
   api.counts=h('div',{},[h('span',{},[h('span',{},[],{text:'7'})],{text:'posts'}),h('a',{href:'/bob/followers/'},[h('span',{},[h('span',{},[],{text:'746'})],{text:'followers'})])],rect(76,134,227,50));
@@ -62,9 +63,12 @@ test('a grid holding a Reel tile is marked for the 3-column reflow and its Reel 
 test('the username row above the counts is hidden; the "…" beside it and the counts stay',()=>{
  const p=page('/bob/',profile());
  assert.equal(p.nameBlock.getAttribute('data-native-profile-title'),'');
- assert.equal(p.options.getAttribute('data-native-profile-title'),null);
+ // The row's only other child is the "…": the whole row is hidden and the "…" becomes a native header action.
+ assert.equal(p.nameBlock.parentElement.getAttribute('data-native-profile-title'),'row');
  assert.equal(p.counts.getAttribute('data-native-profile-title'),null);
- assert.equal(p.html.querySelectorAll('[data-native-profile-title]').length,1);
+ const actions=JSON.parse(JSON.stringify(p.of('headerActions').at(-1).actions));assert.deepEqual(actions.map(a=>a.kind),['more']);
+ assert.equal(p.window.__instagram.headerAction(actions[0].id),true);assert.equal(p.options.clicked,1);
+ p.scan();assert.equal(p.html.querySelectorAll('[data-native-profile-title]').length,2,'stable over later scans');
  // The own profile ("Change profile photo") is a profile header too: avatar zoomed, title hidden, counts kept.
  const own=page('/me/',profile({own:true}));
  assert.equal(own.header.getAttribute('data-native-profile-header'),'');
@@ -106,9 +110,37 @@ test('NativeSkin.css: grid reflow, title, focus ring, link colour and full-heigh
  assert.match(skin,/\[data-native-grid="reels"\] \{[^}]*display: grid !important;[^}]*repeat\(3, minmax\(0, 1fr\)\)/);
  assert.match(skin,/\[data-native-grid-cell="reel"\] \{ display: none !important; \}/);
  assert.match(skin,/\[data-native-profile-title\] \{ display: none !important; \}/);
+ assert.match(skin,/\[data-native-profile-title="row"\] \{[^}]*position: absolute !important;[^}]*opacity: 0 !important;/,'the "…" row stays laid out as the popover anchor');
  assert.match(skin,/\[data-native-search-username\] \{[^}]*color: var\(--native-text\) !important;/);
  assert.match(skin,/\[role="menuitem"\]\) \{ outline: none !important; \}/);
  assert.match(skin,/--mobile-nav-height: 0px !important;\s*--revamp-nav-bottom-toolbar-height: 0px !important;/);
- assert.match(skin,/:has\(\[data-native-hidden="header"\]\):not\(:has\(\[data-native-top-bar\]\)\)/,'zeroed only once the bar is hidden whole');
+ assert.match(skin,/:has\(\[data-native-hidden="header"\], \[data-native-top-bar="native"\]\):not\(:has\(\[data-native-top-bar="partial"\], \[data-native-top-bar="kept"\]\)\)/,'zeroed only once the bar is hidden whole');
  assert.match(skin,/\[role="dialog"\]\[data-native-dialog="cover"\] \{/,'Home moves only covering dialogs below its header');
+});
+
+// --- Follow-up: own-profile note bubble, native bar wrappers ---
+test('the own profile\'s "Note…" bubble above the avatar is marked; another profile\'s avatar column is left alone',()=>{
+ const build=own=>(body,api)=>{
+  const img=h('img',{alt:own?'Change profile photo':"bob's profile picture"},[],rect(47,19,77,77));
+  api.note=h('div',{role:'button'},[h('div',{},[h('div',{},[],{text:'Note...'})])],rect(16,27,74,31));
+  const column=h('div',{},[api.note,h('div',{},[h('span',{},[img],rect(47,19,77,77))],rect(47,16,96,90))],rect(16,16,96,121));
+  api.header=h('header',{},[h('section',{},[column]),h('section',{},[h('div',{},[h('div',{},[h('h2',{},[],{text:own?'me':'bob'})]),h('span',{},[],{text:'7 posts'})])])],rect(16,0,402,126));
+  body.appendChild(h('main',{},[api.header],rect(0,0,402,900)));
+ };
+ const own=page('/me/',build(true));assert.equal(own.note.getAttribute('data-native-profile-note'),'');
+ const other=page('/bob/',build(false));assert.equal(other.note.getAttribute('data-native-profile-note'),null);
+ assert.match(skin,/\[data-native-profile-note\] \{ display: none !important; \}/);
+});
+test('a native bar\'s single-child wrappers are hidden with it, and unmarked when the bar goes partial',()=>{
+ const p=page('/direct/t/1/',(body,api)=>{
+  api.info=h('div',{role:'button'},[h('svg',{'aria-label':'Conversation information'})],rect(10,354,40,40));
+  api.bar=h('div',{},[h('div',{},[h('div',{role:'button'},[h('svg',{'aria-label':'Back'})],rect(10,8,40,40)),h('h2',{},[],{text:'x',...rect(14,100,48,13)}),api.info],rect(8,8,386,44))],rect(0,0,402,61));
+  api.inner=h("div",{},[api.bar],rect(0,0,402,95));api.outer=h("div",{},[api.inner],rect(0,0,402,95));
+  body.appendChild(h('div',{},[api.outer,h('div',{},[h('textarea',{},[],rect(600,30,300,20))],rect(61,0,402,640))],rect(0,0,402,734)));
+ });
+ assert.equal(p.bar.getAttribute('data-native-top-bar'),'native');
+ assert.equal(p.inner.getAttribute('data-native-top-bar-wrapper'),'');assert.equal(p.outer.getAttribute('data-native-top-bar-wrapper'),'');
+ p.info.setAttribute('aria-label','Something else');p.info.children[0].setAttribute('aria-label','Something else');p.scan();
+ assert.equal(p.bar.getAttribute('data-native-top-bar'),'partial');assert.equal(p.inner.getAttribute('data-native-top-bar-wrapper'),null);
+ assert.match(skin,/:is\(\[data-native-top-bar="native"\], \[data-native-top-bar-wrapper\]\) \{ display: none !important; \}/);
 });

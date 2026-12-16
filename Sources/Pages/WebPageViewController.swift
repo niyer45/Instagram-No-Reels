@@ -329,6 +329,48 @@ class WebPageViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
         navigation.popViewController(animated: true)
     }
 
+    // MARK: Header actions
+
+    /// The web header controls this page's native header stands in for (Bridge.js `headerActions`).
+    private var headerActions: [HeaderAction] = []
+
+    /// Draws the page's header actions (a thread's info and call buttons, another profile's "…", New message's "Next") as
+    /// trailing header buttons; a tap clicks the web control. Pushed pages only (tab roots draw their own trailing
+    /// buttons), and never on the inbox, whose header keeps its compose button.
+    private func setHeaderActions(_ actions: [HeaderAction]) {
+        guard placement == .pushed, route.kind != .inbox, let header = pageHeader, actions != headerActions else { return }
+        headerActions = actions
+        header.setTrailing(actions.map(headerButton))
+    }
+
+    private func headerButton(_ action: HeaderAction) -> UIButton {
+        let run = { [weak self] in
+            guard let self, let script = HeaderAction.clickScript(for: action.id) else { return }
+            self.webViewStorage?.evaluateJavaScript(script, completionHandler: nil)
+        }
+        let button: UIButton
+        if let title = action.kind.title {
+            button = UIButton(type: .system)
+            button.setTitle(title, for: .normal)
+            button.titleLabel?.font = .systemFont(ofSize: 16, weight: .semibold)
+            button.titleLabel?.adjustsFontSizeToFitWidth = true
+            button.tintColor = UIColor(red: 0, green: 149 / 255, blue: 246 / 255, alpha: 1)
+            button.addAction(UIAction { _ in run() }, for: .touchUpInside)
+        } else {
+            let glyph: Glyph
+            switch action.kind {
+            case .info: glyph = .info
+            case .audioCall: glyph = .phone
+            case .videoCall: glyph = .video
+            default: glyph = .more
+            }
+            button = PageHeaderView.iconButton(glyph, label: action.kind.accessibilityLabel, action: run)
+        }
+        button.accessibilityLabel = action.kind.accessibilityLabel
+        button.isEnabled = !action.disabled
+        return button
+    }
+
     /// The inbox's "New message" button: opens the composer through the Router.
     private func composeButton() -> UIButton {
         PageHeaderView.iconButton(.compose, label: "New message") { [weak self] in
@@ -1108,6 +1150,8 @@ class WebPageViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
             #else
             _ = (shape, decision)
             #endif
+        case .headerActions(let actions):
+            setHeaderActions(actions)
         case .inboxState(let threads):
             // The visible Messages tab's own inbox: those threads are seen (message notifications' baseline).
             if route.kind == .inbox {

@@ -336,7 +336,8 @@ drop malformed messages).
 | `searchFocus` | `{}` | the Search field gained focus (DEBUG outline trigger only; native ignores it otherwise) |
 | `wordmark` | `{viewBox, paths}` | Instagram wordmark vector captured for the native Home header (stories web view only) |
 | `openControls` | `{}` | user chose the filter settings entry |
-| `dialogOpen` | `{}` | an Instagram `[role="dialog"]` opened (Home and post pages, <= 1 per 2 s); release builds too since 2026-12-15: the page then polls every 0.5 s until none is left, and Home hides its header meanwhile |
+| `dialogOpen` | `{}` | an Instagram `[role="dialog"]` opened (Home and post pages, <= 1 per 2 s); release builds too since 2026-12-15: the page then polls `__instagram.dialogState()` every 0.5 s until none is left, and Home hides its header only while a covering dialog is open |
+| `headerActions` | `{actions:[{id, kind, disabled}]}` | the page's header controls native draws as trailing header buttons (pushed pages, not the inbox): `kind` is one of `info`, `audioCall`, `videoCall`, `more`, `chat`, `next`, `done`, `save`; `id` is Bridge.js's own `h<n>`; <= 4; posted when the list changes. A tap runs `window.__instagram.headerAction(id)`, which clicks the web control (DOM-NOTES "Header actions") |
 | `inboxState` | `{threads:[{id, unread, name}]}` | inbox page only: thread rows changed (at most once per second, only when the state differs from the last post; <= 50 threads, `name` <= 80 chars); feeds message notifications (§3.7) |
 
 Native buffers up to 64 messages per web view (oldest dropped) that arrive before a receiver registers and

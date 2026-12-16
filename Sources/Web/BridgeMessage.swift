@@ -20,6 +20,7 @@ enum BridgeMessage: Equatable {
     case wordmark(WordmarkShape)
     case openControls
     case inboxState([InboxThread])
+    case headerActions([HeaderAction])
 
     private struct Envelope: Decodable { let type: String }
     private struct RouteBody: Decodable { let path: String; let search: String; let title: String? }
@@ -31,6 +32,7 @@ enum BridgeMessage: Equatable {
     private struct TrayBody: Decodable { let height: Double; let items: Int }
     private struct TopBody: Decodable { let top: Double }
     private struct InboxBody: Decodable { let threads: [InboxThread] }
+    private struct ActionsBody: Decodable { let actions: [HeaderAction] }
     private struct IdleBody: Decodable { let idle: Bool; let top: Double }
     private struct BlockedBody: Decodable { let shape: String; let decision: String }
 
@@ -91,6 +93,9 @@ enum BridgeMessage: Equatable {
             return read(WordmarkShape.self).flatMap { $0.isValid ? .wordmark($0) : nil }
         case "openControls":
             return .openControls
+        case "headerActions":
+            guard let value = read(ActionsBody.self), HeaderAction.isValid(value.actions) else { return nil }
+            return .headerActions(value.actions)
         case "inboxState":
             guard let value = read(InboxBody.self), InboxThread.isValid(value.threads) else { return nil }
             return .inboxState(value.threads)

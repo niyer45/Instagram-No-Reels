@@ -17,6 +17,7 @@ SWIFT_CHECK_SOURCES=(
   Sources/Navigation/RouteDecision.swift
   Sources/Notifications/InboxBaseline.swift
   Sources/Notifications/InboxThread.swift
+  Sources/Web/HeaderAction.swift
   Sources/Support/SVGPath.swift
 )
 

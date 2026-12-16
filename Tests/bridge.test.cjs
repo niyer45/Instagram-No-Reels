@@ -280,7 +280,7 @@ test('the strip a hidden fixed web header reserved is marked for collapse; ordin
  const spacer=el({},{paddingTop:'60px'}),header=el({'data-native-hidden':'header'},{position:'fixed'});header.nextElementSibling=spacer;
  const tight=el({},{paddingTop:'12px'}),sticky=el({'data-native-hidden':'header'},{position:'sticky'}),after=el({},{paddingTop:'60px'});sticky.nextElementSibling=after;
  const plain=el({'data-native-hidden':'header'},{position:'fixed'});plain.nextElementSibling=tight;
- p.document.querySelectorAll=s=>s==='[data-native-hidden="header"]'?[header,sticky,plain]:[];
+ p.document.querySelectorAll=s=>s.startsWith('[data-native-hidden="header"]')?[header,sticky,plain]:[];
  p.context.getComputedStyle=n=>({display:'block',visibility:'visible',opacity:'1',position:'static',backgroundColor:'rgb(12, 16, 20)',paddingTop:'0px',...(n&&n.css)});
  p.listeners.mutation();p.flush(1);
  assert.equal(spacer.getAttribute('data-native-header-spacer'),'');

@@ -63,5 +63,23 @@ enum SVGPathChecks {
             }
         }
         check(near(bbox(planeBody), 2.75, 2.75, 18.5, 18.5), "plane body spans 2.75...21.25 on both axes")
+
+        // Header action glyphs (Glyphs.swift .info, .more, .phone, .video; data repeated here): parse and, with half a
+        // 2 pt stroke, stay inside the 24-unit grid.
+        let headerGlyphs = [
+            ("info circle", "M12 2.5a9.5 9.5 0 1 0 0 19 9.5 9.5 0 0 0 0-19Z"), ("info stem", "M12 11v6"),
+            ("info dot", "M13.25 7.5a1.25 1.25 0 1 1-2.5 0 1.25 1.25 0 0 1 2.5 0Z"),
+            ("more dots", "M6.5 12a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0ZM13.5 12a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0ZM20.5 12a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0Z"),
+            ("phone", "M20.5 16.6v2.8a1.9 1.9 0 0 1-2.1 1.9 18.8 18.8 0 0 1-8.2-2.9 18.5 18.5 0 0 1-5.7-5.7A18.8 18.8 0 0 1 1.6 4.4 1.9 1.9 0 0 1 3.5 2.3h2.8a1.9 1.9 0 0 1 1.9 1.6 12.2 12.2 0 0 0 .7 2.7 1.9 1.9 0 0 1-.4 2L7.3 9.8a15.2 15.2 0 0 0 5.7 5.7l1.2-1.2a1.9 1.9 0 0 1 2-.4 12.2 12.2 0 0 0 2.7.7 1.9 1.9 0 0 1 1.6 1.9Z"),
+            ("video body", "M3 6.5h11a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5H3A1.5 1.5 0 0 1 1.5 16V8A1.5 1.5 0 0 1 3 6.5Z"),
+            ("video lens", "M15.5 10.5l6-3.5v10l-6-3.5"),
+        ]
+        for (name, d) in headerGlyphs {
+            if let b = bbox(d) {
+                check(b.minX - 1 >= 0 && b.minY - 1 >= 0 && b.maxX + 1 <= 24 && b.maxY + 1 <= 24, "\(name) bbox plus stroke inside 0...24")
+            } else {
+                check(false, "\(name) parses")
+            }
+        }
     }
 }

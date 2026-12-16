@@ -342,3 +342,11 @@ confirmed there by screenshot; re-check on a device.
 - [ ] Search results: usernames are white (dark) / black (light) and bold, not link blue.
 - [ ] Signed out: no native tab bar on Instagram's landing or login page; "Log in" shows a spinner until the form appears; after signing in the tab bar is back in every tab.
 - [ ] Home pull-to-refresh: one Stories row at every moment of the settle (record it); the new tray appears under the landed snapshot as it fades.
+
+### Native header actions (2026-12-15, follow-up)
+
+- [ ] Threads: no strip under the native header; the conversation starts right under it. The native (i) opens Instagram's Details; its own back arrow returns to the conversation. Where Instagram shows call buttons, native phone/video glyphs appear left of (i) (do not place a call to test unless you mean to).
+- [ ] Group threads and message requests: the header actions match what Instagram's own bar offered; nothing is lost (an unknown action keeps the old strip).
+- [ ] New message: no strip; the native "Next" is grey until a recipient is selected, then blue, and tapping it continues as Instagram's did. Same for any "Chat"/"Done" bars.
+- [ ] Other profiles: native "…" at top right; it opens Instagram's menu near the top right; the avatar and counts start right under the header.
+- [ ] Own profile: no "Note…" bubble; avatar and counts aligned at the top with no gap.

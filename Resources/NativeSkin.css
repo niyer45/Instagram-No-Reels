@@ -51,6 +51,11 @@ html[data-native-page]:not([data-native-page="login"]) :is(input:not([type]), in
 html[data-native-chrome="hidden"] [data-native-top-bar="partial"] { background-color: transparent !important; border-color: transparent !important; box-shadow: none !important; pointer-events: none !important; }
 html[data-native-chrome="hidden"] [data-native-top-bar-hidden] { visibility: hidden !important; }
 html[data-native-chrome="hidden"] [data-native-top-bar-action] { pointer-events: auto !important; }
+/* A bar whose every action has a native header button (Bridge.js headerActions: thread info and calls, New message
+   "Next"): hidden whole with its single-child wrappers, so the page starts right under the native header.
+   Its controls stay in the DOM; native taps click them by script. */
+html[data-native-chrome="hidden"] :is([data-native-top-bar="native"], [data-native-top-bar-wrapper]) { display: none !important; }
+[data-native-top-bar="native"] + [data-native-header-spacer] { padding-top: 0 !important; }
 /* The element after the hidden fixed top bar reserves the bar's height with padding-top; collapse that
    strip (Bridge.js markHeaderSpacers). Home's reservation for the native header is the body padding below. */
 [data-native-hidden="header"] + [data-native-header-spacer] { padding-top: 0 !important; }
@@ -61,8 +66,8 @@ html[data-native-chrome="hidden"] [data-native-top-bar-action] { pointer-events:
    bar, whose own height is `calc(var(--mobile-nav-height) - 1px)`, and never before the bar is found, since zeroing first
    would collapse it below the bar-size test), the bars take no space: the variables are zeroed on every element that defines them, so the composer ends at the web view's bottom edge,
    which native puts on the tab bar or the keyboard. */
-html[data-native-chrome="hidden"]:is([data-native-page="comments"], [data-native-page="thread"]):has([data-native-hidden="header"]):not(:has([data-native-top-bar])),
-html[data-native-chrome="hidden"]:is([data-native-page="comments"], [data-native-page="thread"]):has([data-native-hidden="header"]):not(:has([data-native-top-bar])) :is(body, .__fb-dark-mode, .__fb-light-mode) {
+html[data-native-chrome="hidden"]:is([data-native-page="comments"], [data-native-page="thread"]):has([data-native-hidden="header"], [data-native-top-bar="native"]):not(:has([data-native-top-bar="partial"], [data-native-top-bar="kept"])),
+html[data-native-chrome="hidden"]:is([data-native-page="comments"], [data-native-page="thread"]):has([data-native-hidden="header"], [data-native-top-bar="native"]):not(:has([data-native-top-bar="partial"], [data-native-top-bar="kept"])) :is(body, .__fb-dark-mode, .__fb-light-mode) {
   --mobile-nav-height: 0px !important;
   --revamp-nav-bottom-toolbar-height: 0px !important;
 }
@@ -378,6 +383,25 @@ html[data-native-page="profile"] [data-native-profile-button]:active { opacity: 
 [data-native-profile-avatar] { flex-shrink: 0 !important; }
 /* The username (and verified badge) above the counts repeats the native header title (Bridge.js); a "…" beside it stays. */
 html[data-native-chrome="hidden"][data-native-page="profile"] [data-native-profile-title] { display: none !important; }
+/* The username row whose "…" moved to the native header (Bridge.js headerActions): out of the flow, invisible and untappable,
+   but still laid out as a 44×1 px box at the top right, because Instagram anchors the "…" popover menu to that button
+   (seen 2026-12-15: with display:none the menu opened with a zero rect and never showed). */
+html[data-native-chrome="hidden"][data-native-page="profile"] [data-native-profile-title="row"] {
+  display: block !important;
+  position: absolute !important;
+  top: 0 !important;
+  right: 0 !important;
+  left: auto !important;
+  width: 44px !important;
+  height: 1px !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  overflow: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+/* The own profile's "Note…" bubble above the avatar (Bridge.js). */
+html[data-native-chrome="hidden"][data-native-page="profile"] [data-native-profile-note] { display: none !important; }
 [data-native-profile-avatar] img { border-radius: 50% !important; }
 html[data-native-page="profile"] [data-native-profile-header] h1,
 html[data-native-page="profile"] [data-native-profile-header] h2 {

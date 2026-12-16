@@ -250,6 +250,8 @@ window.__instagram=Object.freeze({
  blocked(url,decision){reportBlocked(url,decision);},
  /** Open dialogs: 0 none, 1 open, 2 covering (native polls it while a dialog is open; see dialogState below). */
  dialogState(){try{return role==='page'?dialogState():0;}catch(_){return 0;}},
+ /** Native header button tapped: clicks the web control it stands for (reportHeaderActions). */
+ headerAction(id){try{return role==='page'&&clickHeaderAction(id);}catch(_){return false;}},
  get currentPolicy(){return policy;}
 });
 applyLayout();armRefreshFailsafe();
@@ -571,9 +573,38 @@ function topBarPlan(bar,kind){
 function clearTopBar(bar){
  if(!bar)return;
  if(bar.getAttribute('data-native-top-bar')!==null)bar.removeAttribute('data-native-top-bar');
+ setTopBarWrappers(bar,false);
  if(typeof bar.querySelectorAll!=='function')return;
  for(const node of bar.querySelectorAll('[data-native-top-bar-hidden]'))node.removeAttribute('data-native-top-bar-hidden');
  for(const node of bar.querySelectorAll('[data-native-top-bar-action]'))node.removeAttribute('data-native-top-bar-action');
+ for(const node of bar.querySelectorAll('[data-native-action]'))node.removeAttribute('data-native-action');
+}
+/* Header actions (native header buttons). A partial bar whose every action is one native knows (fixed labels only, see
+   headerActionKind) is hidden whole, `data-native-top-bar="native"`, and its actions are reported to native as
+   `headerActions {actions:[{id,kind,disabled}]}`; native draws them in its header and a tap calls
+   __instagram.headerAction(id), which clicks the web control (a display:none control still takes a scripted click).
+   Seen 2026-12-15: a thread's bar is an in-flow 61 px block (8 px padding wrapper) holding the contact link and an
+   "Conversation information" button; New message's is a 44 px row with a "Next" text button. A bar with any action native
+   does not know stays partial (visible actions in a see-through strip), as before. */
+const HEADER_ACTION_LABELS=[[/^(conversation information|thread details|details|info|information)$/i,'info'],[/^(audio call|call|voice call|start (an )?audio call)$/i,'audioCall'],[/^(video call|start (a )?video call)$/i,'videoCall'],[/^(options|more|more options)$/i,'more']];
+const HEADER_ACTION_TEXT=new Map([['chat','chat'],['next','next'],['done','done'],['save','save']]);
+/** The fixed kind of a header action control, or null (never any page text beyond these words). */
+function headerActionKind(control){
+ const labels=[control.getAttribute('aria-label')||'',...Array.from(control.querySelectorAll('[aria-label]')).map(n=>n.getAttribute('aria-label')||'')];
+ for(const label of labels)for(const [pattern,kind] of HEADER_ACTION_LABELS)if(pattern.test(label.trim()))return kind;
+ if(control.querySelector('svg,img'))return null;
+ return HEADER_ACTION_TEXT.get(String(control.textContent||'').replace(/\s+/g,' ').trim().toLowerCase())||null;
+}
+let headerActionSeq=0;
+function markHeaderAction(control){if(!control.getAttribute('data-native-action'))control.setAttribute('data-native-action','h'+(++headerActionSeq));}
+/** The bar's single-child wrappers (≤ 3 levels, never body or a node holding main) are hidden with a native bar, so their
+    padding (8 px on threads) goes too. */
+function setTopBarWrappers(bar,on){
+ let node=bar.parentElement;
+ for(let depth=0;node&&depth<3&&node!==document.body&&node!==document.documentElement;depth++,node=node.parentElement){
+  if(node.children.length!==1||node.querySelector('main,[role="main"],textarea,[contenteditable="true"]'))break;
+  if(on)tabSet(node,'data-native-top-bar-wrapper');else tabUnset(node,'data-native-top-bar-wrapper');
+ }
 }
 /** Applies the bar's plan; re-planned on every scan so a bar whose actions render late switches plan. Returns the plan mode. */
 function applyTopBar(bar,kind){
@@ -581,6 +612,17 @@ function applyTopBar(bar,kind){
  if(plan.mode==='hide'){clearTopBar(bar);if(bar.getAttribute('data-native-hidden')!=='header')bar.setAttribute('data-native-hidden','header');return plan.mode;}
  if(bar.getAttribute('data-native-hidden')==='header')bar.removeAttribute('data-native-hidden');
  if(plan.mode==='kept'){clearTopBar(bar);bar.setAttribute('data-native-top-bar','kept');return plan.mode;}
+ if(plan.actions.every(action=>headerActionKind(action))){
+  // Every action has a native button: the whole bar goes; its controls stay in the DOM for scripted clicks.
+  for(const node of bar.querySelectorAll('[data-native-top-bar-hidden]'))node.removeAttribute('data-native-top-bar-hidden');
+  for(const node of bar.querySelectorAll('[data-native-top-bar-action]'))node.removeAttribute('data-native-top-bar-action');
+  for(const node of bar.querySelectorAll('[data-native-action]'))if(!plan.actions.includes(node))node.removeAttribute('data-native-action');
+  for(const action of plan.actions)markHeaderAction(action);
+  tabSet(bar,'data-native-top-bar','native');setTopBarWrappers(bar,true);
+  return 'native';
+ }
+ setTopBarWrappers(bar,false);
+ for(const node of bar.querySelectorAll('[data-native-action]'))node.removeAttribute('data-native-action');
  if(bar.getAttribute('data-native-top-bar')!=='partial')bar.setAttribute('data-native-top-bar','partial');
  for(const node of bar.querySelectorAll('[data-native-top-bar-hidden]'))if(!plan.hidden.includes(node))node.removeAttribute('data-native-top-bar-hidden');
  for(const node of bar.querySelectorAll('[data-native-top-bar-action]'))if(!plan.actions.includes(node))node.removeAttribute('data-native-top-bar-action');
@@ -851,7 +893,7 @@ function scanChrome(){
     hides the own-profile top bar, so that bar's spacer collapses in the same pass. */
 function markHeaderSpacers(){
  if(typeof getComputedStyle!=='function')return;
- for(const hidden of document.querySelectorAll('[data-native-hidden="header"]')){
+ for(const hidden of document.querySelectorAll('[data-native-hidden="header"],[data-native-top-bar="native"]')){
   const spacer=hidden.nextElementSibling;
   if(!spacer||spacer.hasAttribute('data-native-header-spacer')||getComputedStyle(hidden).position!=='fixed')continue;
   const padding=parseFloat(getComputedStyle(spacer).paddingTop)||0;
@@ -1107,6 +1149,16 @@ function tabScanProfile(){
   tabSet(header,'data-native-profile-header');
   const img=header.querySelector(PROFILE_PICTURE);const avatar=tabAvatarBlock(img,header);
   if(avatar){tabSet(avatar,'data-native-profile-avatar');tabZoom(avatar,img,90);}
+  // The own profile ("Change profile photo") shows Instagram's "Note…" bubble as an in-flow button above the avatar
+  // (seen 2026-12-15: a 74×31 role=button sibling of the avatar's wrapper, pushing the avatar 31 px down). Hidden there
+  // only; the avatar column then starts at the top and the counts, centred on it, follow.
+  if(avatar&&/profile photo/i.test(img.getAttribute('alt')||'')){
+   let node=avatar;
+   for(let depth=0;node&&node!==header&&depth<6;depth++,node=node.parentElement){
+    const prev=node.previousElementSibling;
+    if(prev&&!prev.querySelector('img,video')&&(prev.matches('[role="button"]')||prev.querySelector('[role="button"]'))&&tabText(prev).length<=80){tabSet(prev,'data-native-profile-note');break;}
+   }
+  }
   const scope=header.parentElement||header;
   for(const control of scope.querySelectorAll('button,a,[role="button"]')){const text=tabText(control);
    if(text.length>30||!TAB_PROFILE_BUTTON.test(text)||control.closest('[role="dialog"],[role="tablist"]'))continue;
@@ -1126,9 +1178,18 @@ function tabScanProfile(){
    const link=name.closest('a');let block=link&&header.contains(link)?link:name;
    const stops=parent=>parent===header||!!parent.querySelector('button,[role="button"],img,[data-native-profile-count]')||/\b(posts?|followers?|following)\b/i.test(tabText(parent));
    while(block.parentElement&&!stops(block.parentElement))block=block.parentElement;
+   // Another profile's "…" (the row's only other child, an Options control) moves to the native header: the whole row
+   // is hidden and the control reported as a header action (headerActionKind 'more').
+   const row=block.parentElement,others=row&&row!==header?Array.from(row.children).filter(child=>child!==block):[];
+   // Its only text may be the glyph's own <title> ("Options").
+   const textOutsideIcons=node=>Array.from(node.querySelectorAll('svg')).reduce((text,svg)=>text.replace(tabText(svg),''),tabText(node)).trim();
+   const more=layout.hideChrome&&others.length===1&&!textOutsideIcons(others[0])?(others[0].matches('button,[role="button"]')?others[0]:others[0].querySelector('button,[role="button"]')):null;
+   const hideRow=!!more&&headerActionKind(more)==='more';
    // Re-planned on every scan: a mark set before the counts rendered may have climbed too far.
-   for(const old of header.querySelectorAll('[data-native-profile-title]'))if(old!==block)old.removeAttribute('data-native-profile-title');
+   for(const old of header.querySelectorAll('[data-native-profile-title]'))if(old!==block&&!(hideRow&&old===row))old.removeAttribute('data-native-profile-title');
+   for(const old of header.querySelectorAll('[data-native-action]'))if(!(hideRow&&old===more))old.removeAttribute('data-native-action');
    tabSet(block,'data-native-profile-title');
+   if(hideRow){tabSet(row,'data-native-profile-title','row');markHeaderAction(more);}
   }
  }
  for(const list of document.querySelectorAll('[role="tablist"]')){
@@ -1291,12 +1352,28 @@ if(role==='page'&&typeof MutationObserver==='function')new MutationObserver(tabI
 if(role==='page')window.addEventListener('load',tabInboxQueue);
 // --- end Tabs ---
 
+/** Reports the page's header actions to native when they change (fixed kinds and our own ids only). */
+let lastHeaderActions='';
+function reportHeaderActions(){
+ if(role!=='page')return;
+ const actions=layout.hideChrome?Array.from(document.querySelectorAll('[data-native-action]'))
+  .filter(node=>node.closest('[data-native-top-bar="native"],[data-native-profile-title="row"]'))
+  .map(node=>({id:node.getAttribute('data-native-action'),kind:headerActionKind(node),disabled:node.getAttribute('aria-disabled')==='true'||node.disabled===true}))
+  .filter(action=>action.kind).slice(0,4):[];
+ const key=JSON.stringify(actions);if(key===lastHeaderActions)return;lastHeaderActions=key;post('headerActions',{actions});
+}
+/** Clicks the web control behind a native header button; false when it is gone. */
+function clickHeaderAction(id){
+ if(!/^h\d{1,6}$/.test(String(id)))return false;
+ const control=document.querySelector('[data-native-action="'+id+'"]');if(!control||typeof control.click!=='function')return false;
+ control.click();return true;
+}
 let chromeQueued=false;
 function onMutation(){
  if(role==='tray'){scanTray();return;}
  if(followingBar&&layout.hideChrome&&(!followingBar.isConnected||followingBar.getAttribute('data-native-hidden')!=='following-bar')&&isHome()){followingBar=null;findFollowingBar();}
  queueFrame();
- if(!chromeQueued){chromeQueued=true;const run=()=>{chromeQueued=false;if(reverting)return;applyLayout();scanChrome();scanTabs();markHeaderSpacers();requestTheme();postRoute();};
+ if(!chromeQueued){chromeQueued=true;const run=()=>{chromeQueued=false;if(reverting)return;applyLayout();scanChrome();scanTabs();markHeaderSpacers();reportHeaderActions();requestTheme();postRoute();};
   if(typeof requestAnimationFrame==='function')requestAnimationFrame(run);else setTimeout(run,16);}
 }
 new MutationObserver(onMutation).observe(document,{childList:true,subtree:true});

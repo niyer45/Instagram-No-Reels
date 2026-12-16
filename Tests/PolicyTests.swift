@@ -44,6 +44,8 @@ import Foundation
         SVGPathChecks.run { check($0, $1) }
         let svgChecks = checks - policyChecks - routeChecks
         InboxChecks.run { check($0, $1) }
-        print("Passed \(policyChecks) following-import and navigation checks, \(routeChecks) route-table checks, \(svgChecks) SVG path checks and \(checks - policyChecks - routeChecks - svgChecks) inbox checks.")
+        let inboxChecks = checks - policyChecks - routeChecks - svgChecks
+        HeaderActionChecks.run { check($0, $1) }
+        print("Passed \(policyChecks) following-import and navigation checks, \(routeChecks) route-table checks, \(svgChecks) SVG path checks, \(inboxChecks) inbox checks and \(checks - policyChecks - routeChecks - svgChecks - inboxChecks) header-action checks.")
     }
 }
