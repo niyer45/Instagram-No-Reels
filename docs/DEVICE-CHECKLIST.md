@@ -352,3 +352,12 @@ confirmed there by screenshot; re-check on a device.
 - [ ] Own profile: no "Note…" bubble; avatar and counts aligned at the top with no gap.
 - [ ] Thread (i): the native header reads "Details" (no (i)), Instagram's own "← Details" row is gone; the native back chevron and a right swipe both close Details and return to the conversation with the contact's name and (i), without leaving the thread. Change nothing inside Details.
 - [ ] Another profile's "…" menu opens about 30 pt under the native header at the right, with no blue box around its first item.
+
+### Time to content (2026-12-16)
+
+- [ ] Cold launch: the feed appears within about 5 s on a good connection, including when its first posts are Reels (the feed loads on until a post can be shown, never stuck on a spinner).
+- [ ] After launch has settled, the first visit to Search, Messages and Profile shows content at once (no skeleton); the Profile tab shows your own profile, not a login page.
+- [ ] Pushes (profile, post, comments, notifications, thread) show content in about 2 s; going back and pushing again still works and the root page under it is unchanged.
+- [ ] Nothing is marked seen by pre-loading: no story ring turns grey, no thread loses its unread mark, and the Notifications dot stays until you open Notifications.
+- [ ] Memory: with all tabs pre-loaded the app is not killed in the background more often than before (Settings > General > iPhone Storage is not the measure; watch for relaunches when returning to the app).
+- [ ] `Tools/page-timing.sh <udid>` (simulator) lists page timings; nothing in it but page kinds and milliseconds.

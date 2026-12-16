@@ -184,3 +184,16 @@ test('an unknown panel title is reported as null; panels are only looked for on 
 test('NativeSkin.css switches Instagram\'s focus-ring variables off inside dialogs and menus',()=>{
  assert.match(skin,/:is\(\[role="dialog"\], \[role="menu"\], \[role="listbox"\]\) \* \{\s*--focus-ring-shadow-inset: none !important;/);
 });
+
+// --- Time to content (2026-12-16) ---
+test('a hidden (pre-loaded) document reaches ready on timers, without animation frames; a visible one uses frames',()=>{
+ const build=(body,api)=>{api.document.visibilityState='hidden';body.appendChild(h('main',{},[h('div',{},[],{text:'content',...rect(0,0,390,400)})],rect(0,0,390,800)));};
+ const p=page('/accounts/edit/',build,{manual:true});
+ for(let i=0;i<12&&!p.of('ready').length;i++)p.runTimers(50);
+ assert.equal(p.of('ready').length,1,'ready while hidden');
+ const v=page('/accounts/edit/',(body)=>{body.appendChild(h('main',{},[h('div',{},[],{text:'content',...rect(0,0,390,400)})],rect(0,0,390,800)));},{manual:true});
+ for(let i=0;i<12;i++)v.runTimers(50);
+ assert.equal(v.of('ready').length,0,'a visible page waits for frames');v.flush(8);assert.equal(v.of('ready').length,1);
+ const timing=JSON.parse(JSON.stringify(p.window.__instagram.timing()));
+ assert.equal(timing.kind,'settings');assert.equal(typeof timing.ready,'number');assert.ok(Object.values(timing).every(v=>v===null||['number','boolean','string'].includes(typeof v)),'numbers and the page kind only');
+});

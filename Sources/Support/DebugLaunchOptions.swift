@@ -7,7 +7,7 @@ import Foundation
 /// - `SHELL_TAB=home|search|messages|profile` selects the starting tab.
 /// - `SHELL_SKELETON_PREVIEW=1` keeps every page on its skeleton (no web loads).
 /// - `SHELL_FAILURE_PREVIEW=1` shows every page's load-failure state (no web loads).
-/// - `SHELL_OPEN_URL=<instagram url>` opens that URL through the Router after launch.
+/// - `SHELL_OPEN_URL=<instagram url>` opens that URL through the Router after launch (`SHELL_OPEN_AFTER=<seconds>`, default 1).
 /// - `SHELL_OPEN_URLS=<url> <url> …` opens each URL in turn, 2 s apart, after launch
 ///   (deep stacks for the memory cap).
 /// - `SHELL_POP=<seconds>` pops the selected stack to its first pushed page that long after launch
@@ -52,6 +52,10 @@ enum DebugLaunchOptions {
         (environment["SHELL_OPEN_URLS"] ?? "").split(separator: " ").compactMap { URL(string: String($0)) }.filter(RouteDecision.isOfficial)
     }
 
+    /// `SHELL_OPEN_AFTER=<seconds>`: when `SHELL_OPEN_URL` is opened (default 1 s); later opens measure a push on a settled app.
+    static var openAfterSeconds: TimeInterval? { seconds("SHELL_OPEN_AFTER") }
+    /// `SHELL_NO_PRELOAD=1`: no tab pre-loading and no spare web view (time-to-content comparisons).
+    static var noPreload: Bool { environment["SHELL_NO_PRELOAD"] == "1" }
     static var offlineSeconds: TimeInterval? { seconds("SHELL_OFFLINE") }
     static var memoryWarningSeconds: TimeInterval? { seconds("SHELL_MEMORY_WARNING") }
     static var popSeconds: TimeInterval? { seconds("SHELL_POP") }

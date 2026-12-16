@@ -33,6 +33,13 @@ test('readiness waits for kind-specific content and falls back once settled',()=
  assert.equal(readiness('inbox',{...base,mainContent:true}),true);
  assert.equal(readiness('inbox',{...base,mainContent:true,loading:true}),false);
  assert.equal(readiness('inbox',{...base,elapsed:4000}),true);
+ // The inbox has no <main>: its thread rows on screen are enough, without the fallback timer (2026-12-16).
+ assert.equal(readiness('inbox',{...base,complete:false,inboxRows:1}),true);
+ assert.equal(readiness('inbox',{...base,inboxRows:0}),false);
+ // Threads: the composer on screen and no loader in the first viewport.
+ assert.equal(readiness('thread',{...base,threadComposer:true,pageLoading:false}),true);
+ assert.equal(readiness('thread',{...base,threadComposer:true,pageLoading:true}),false);
+ assert.equal(readiness('thread',{...base,threadComposer:false}),false);
  for(const kind of ['home','search','profile','inbox'])assert.equal(readiness(kind,{...base,complete:false,loginForm:true}),true);
 });
 test('theme colours accept opaque values only and avatars accept Instagram CDN URLs only',()=>{

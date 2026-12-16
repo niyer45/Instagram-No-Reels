@@ -70,6 +70,12 @@ function readiness(kind,probe){
  switch(kind){
   case 'home':return probe.approvedPosts>0||probe.caughtUp;
   case 'search':return probe.searchStable;
+  // The inbox has no <main> (seen 2026-12-16), so the default rule only ever passed through the fallback timer: thread
+  // rows (full-width buttons with a picture, or thread links) in the first viewport mean the list is on screen.
+  case 'inbox':return probe.inboxRows>0||probe.mainContent&&!probe.loading;
+  // Threads have no <main> either (seen 2026-12-16: ready only through the 4 s fallback, 2.9 s after first paint): the
+  // composer on screen with no loader left in the first viewport means the conversation is there.
+  case 'thread':return probe.threadComposer&&!probe.pageLoading||probe.mainContent&&!probe.loading;
   case 'profile':return probe.profileHeader&&!probe.loading;
   case 'post':case 'comments':case 'likes':return (probe.articles>0||probe.mainMedia)&&!probe.loading;
   case 'login':return probe.complete;
@@ -252,6 +258,11 @@ window.__instagram=Object.freeze({
  dialogState(){try{return role==='page'?dialogState():0;}catch(_){return 0;}},
  /** Native header button tapped: clicks the web control it stands for (reportHeaderActions). */
  headerAction(id){try{return role==='page'&&clickHeaderAction(id);}catch(_){return false;}},
+ /** DEBUG page timing (numbers only): navigation milestones and our readiness, ms since this document's time origin. */
+ timing(){try{const nav=typeof performance!=='undefined'&&performance.getEntriesByType?performance.getEntriesByType('navigation')[0]:null;
+  const paint=typeof performance!=='undefined'&&performance.getEntriesByType?performance.getEntriesByType('paint').find(e=>e.name==='first-contentful-paint'):null;
+  const r=v=>typeof v==='number'&&isFinite(v)?Math.round(v):null;
+  return {origin:r(typeof performance!=='undefined'?performance.timeOrigin:null),responseStart:r(nav&&nav.responseStart),responseEnd:r(nav&&nav.responseEnd),domInteractive:r(nav&&nav.domInteractive),domContentLoaded:r(nav&&nav.domContentLoadedEventEnd),load:r(nav&&nav.loadEventEnd),fcp:r(paint&&paint.startTime),firstTrue:readyTiming.firstTrue,ready:readyTiming.ready,fallback:readyTiming.fallback,scanMs:Math.round(readyTiming.scanMs),scans:readyTiming.scans,kind:readyKind||null};}catch(_){return null;}},
  /** Native back on an open in-place panel (scanPanel): clicks Instagram's own back control. */
  closePanel(){try{return role==='page'&&closePanel();}catch(_){return false;}},
  get currentPolicy(){return policy;}
@@ -371,14 +382,29 @@ let titlePath=location.pathname;
 function afterRouteChange(){if(location.pathname!==titlePath){titlePath=location.pathname;webTitle='';}barFails=0;postRoute();if(role==='tray')updateViewer();}
 
 // Readiness: per-kind probes held for a few frames; a fallback reveals settled pages.
+// readyTiming (ms on the page clock): when the probe last turned true, when `ready` was sent, and whether only the
+// fallback timer made it true. Read by native's DEBUG page timing through __instagram.timing(); numbers only.
+const readyTiming={firstTrue:null,ready:null,fallback:false,scanMs:0,scans:0};
 let readySent=false,readyKind='',readyFrames=0,searchControl=null,searchKey='',searchFrames=0,frameQueued=false;
 function visible(node){if(!node||!node.getBoundingClientRect)return false;const r=node.getBoundingClientRect();if(!(r.width>0&&r.height>0))return false;if(typeof getComputedStyle!=='function')return true;const css=getComputedStyle(node);return css.display!=='none'&&css.visibility!=='hidden'&&css.opacity!=='0';}
 function probeSearch(complete){
  const control=document.querySelector('input[placeholder*="Search" i],input[aria-label*="Search" i],input[type="search"],[role="combobox"]');
+ // Interactive is enough (seen 2026-12-16: `complete` came 0.7 s after the field was on screen).
  const ok=complete&&visible(control);const r=ok?control.getBoundingClientRect():null;
  const key=ok?[r.top,r.left,r.width,r.height].map(Math.round).join(','):'';
  searchFrames=ok&&control===searchControl&&key===searchKey?searchFrames+1:0;searchControl=control;searchKey=key;
  return searchFrames>=SEARCH_STABLE_FRAMES;
+}
+/** Inbox rows on screen: thread links, or full-width role=button rows 40-120 px tall holding a picture, in the first viewport. */
+function inboxRowCount(){
+ const width=window.innerWidth||0,height=window.innerHeight||0;let count=0;
+ for(const row of document.querySelectorAll('a[href*="/direct/t/"],[role="button"]')){
+  if(count>=1)break;
+  if(row.tagName.toLowerCase()!=='a'&&!row.querySelector('img'))continue;
+  const r=row.getBoundingClientRect();
+  if(r.width>=width*0.7&&r.height>=40&&r.height<=120&&r.top>=0&&r.top<height)count++;
+ }
+ return count;
 }
 /** The page's main region: `main`, else `[role="main"]` (inbox, thread and settings pages may have no <main>). */
 function mainRegion(){return document.querySelector('main')||document.querySelector('[role="main"]');}
@@ -396,7 +422,10 @@ function probe(kind){
   articles:main?main.querySelectorAll('article').length:0,
   profileHeader:!!document.querySelector('main header img,main header h1,main header h2'),
   mainContent:!!main&&(mainMedia||(main.textContent||'').trim().length>0),
-  searchStable:kind==='search'?probeSearch(complete):false};
+  searchStable:kind==='search'?probeSearch(document.readyState!=='loading'):false,
+  inboxRows:kind==='inbox'?inboxRowCount():0,
+  threadComposer:kind==='thread'&&[...document.querySelectorAll('[role="textbox"],textarea')].some(visible),
+  pageLoading:kind==='thread'&&[...document.querySelectorAll('[role="progressbar"],[data-visualcompletion="loading-state"],svg[aria-label^="Loading"]')].some(n=>visible(n)&&inFirstViewport(n))};
 }
 // Login content. Password fields and login links inside dialogs and menus never count (Instagram's "Add account" and
 // "Switch accounts" dialogs on a signed-in page hold both), and outside a login route a signal counts only while the
@@ -419,14 +448,21 @@ function checkReady(){
  frameQueued=false;if(readySent||role!=='page')return;
  const kind=classify(location.pathname).kind;
  const state=probe(kind);
- if(readiness(kind,state))readyFrames++;else readyFrames=0;
+ const ok=readiness(kind,state);
+ if(ok){readyFrames++;if(readyTiming.firstTrue===null){readyTiming.firstTrue=Math.round(now());readyTiming.fallback=!readiness(kind,{...state,elapsed:0});}}else{readyFrames=0;readyTiming.firstTrue=null;}
  // Login content reports kind "login" whatever the route, so native hides page chrome over it.
  if(readyFrames>=READY_STABLE_FRAMES||(kind==='search'&&readyFrames>0)){readySent=true;readyKind=state.loginForm&&kind!=='settings'?'login':kind;
   // The theme goes first so native colours its surfaces before revealing; sampleTheme re-samples later too.
-  sampleTheme();post('ready',{kind:readyKind});return;}
+  readyTiming.ready=Math.round(now());sampleTheme();post('ready',{kind:readyKind});return;}
  if(now()-started<GIVE_UP_MS)queueFrame();
 }
-function queueFrame(){if(frameQueued)return;frameQueued=true;if(typeof requestAnimationFrame==='function')requestAnimationFrame(checkReady);else setTimeout(checkReady,16);}
+function queueFrame(){if(frameQueued)return;frameQueued=true;nextFrame(checkReady);}
+/** The next animation frame, or 50 ms later while the document is hidden: a page pre-loaded out of sight (a tab root
+    loading before its first visit) gets no animation frames, so its readiness and chrome scans would otherwise wait until
+    it is shown (2026-12-16: Search revealed 2 s after its tab was opened although its content had loaded long before). */
+function nextFrame(f){
+ if(typeof requestAnimationFrame!=='function'||typeof document!=='undefined'&&document.visibilityState==='hidden')return setTimeout(f,typeof requestAnimationFrame==='function'?50:16);
+ return requestAnimationFrame(f);}
 
 // Theme: mirror the page surface to native surfaces. Sampled (elementsFromPoint plus computed styles) only at readiness
 // and on the first DOM change after a route change, each followed by delayed re-samples (stylesheets can restyle the
@@ -1412,8 +1448,9 @@ function onMutation(){
  if(role==='tray'){scanTray();return;}
  if(followingBar&&layout.hideChrome&&(!followingBar.isConnected||followingBar.getAttribute('data-native-hidden')!=='following-bar')&&isHome()){followingBar=null;findFollowingBar();}
  queueFrame();
- if(!chromeQueued){chromeQueued=true;const run=()=>{chromeQueued=false;if(reverting)return;applyLayout();scanChrome();scanTabs();markHeaderSpacers();scanPanel();reportHeaderActions();requestTheme();postRoute();};
-  if(typeof requestAnimationFrame==='function')requestAnimationFrame(run);else setTimeout(run,16);}
+ if(!chromeQueued){chromeQueued=true;const run=()=>{chromeQueued=false;if(reverting)return;const t0=now();applyLayout();scanChrome();scanTabs();markHeaderSpacers();scanPanel();reportHeaderActions();requestTheme();postRoute();if(!readySent){readyTiming.scanMs+=now()-t0;readyTiming.scans++;}};
+  // After `ready` a hidden page waits for its next real frame (no background scanning of a tab the user left).
+  if(readySent&&typeof requestAnimationFrame==='function')requestAnimationFrame(run);else nextFrame(run);}
 }
 new MutationObserver(onMutation).observe(document,{childList:true,subtree:true});
 document.addEventListener('DOMContentLoaded',onMutation);

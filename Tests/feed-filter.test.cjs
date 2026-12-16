@@ -640,3 +640,22 @@ test('D2: a card is re-read only after a mutation inside it (or a full scan); JS
  await f.mutate([{target:script}]);assert.equal(a.getAttribute('data-following-approved'),'yes');
  f.refresh();assert.equal(reads,base+2);// native refresh re-reads every card
 });
+
+test('a Following feed showing nothing nudges Instagram pagination with scroll events while its loader is on screen',async()=>{
+ const reel=post();reel.reel=true;const f=fixture({path:'/',articles:[reel]});
+ f.context.location.search='?variant=following';f.context.location.href='https://www.instagram.com/?variant=following';
+ const scrolls=[];f.window.dispatchEvent=e=>{scrolls.push(e.type);return true;};f.context.Event=class{constructor(type){this.type=type;}};
+ const loader={getBoundingClientRect:()=>({top:219,bottom:251,height:32})};
+ const original=f.document.querySelectorAll.bind(f.document);
+ f.document.querySelectorAll=s=>s.includes('[role="progressbar"]')?[loader]:original(s);
+ await f.mutate();
+ assert.deepEqual(scrolls,['scroll'],'one nudge while nothing is shown');
+ await f.mutate();assert.equal(scrolls.length,2,'again after 700 ms');
+ for(let i=0;i<12;i++)await f.mutate();
+ assert.equal(scrolls.length,8,'at most 8 per document');
+ // A shown card, or no loader on screen, never nudges.
+ const g=fixture({path:'/',articles:[post()]});g.context.location.search='?variant=following';g.context.location.href='https://www.instagram.com/?variant=following';
+ const gs=[];g.window.dispatchEvent=e=>{gs.push(e.type);return true;};g.context.Event=f.context.Event;
+ const go=g.document.querySelectorAll.bind(g.document);g.document.querySelectorAll=s=>s.includes('[role="progressbar"]')?[loader]:go(s);
+ await g.mutate();assert.equal(gs.length,0);
+});

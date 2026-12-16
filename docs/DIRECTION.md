@@ -410,6 +410,20 @@ snapshot (it reloads with its scroll position when shown) and reloads a visible 
 scrolling back to where the reader was. Only the top four pages of a stack keep their documents; deeper pages, and pages
 off screen at a memory warning, unload behind a snapshot and reload when shown.
 
+Time to content (2026-12-16, measured with the DEBUG page timing, `Tools/page-timing.sh`):
+- Readiness waits only for the page kind's own content. The inbox and threads have no `<main>`, so they now have rules
+  of their own (thread rows on screen; the composer on screen with no loader in the first viewport), not the 4 s fallback.
+  Search no longer waits for `document.readyState === 'complete'`. A hidden document (a pre-loaded tab root) runs its
+  readiness and chrome scans on 50 ms timers, because it gets no animation frames.
+- The Following feed whose first page holds only hidden cards (Reels, ads) nudges Instagram's own pagination with a scroll
+  event while its loader is on screen (FeedFilter, at most 8 times); Home no longer waits for its 8 s fallback then.
+- Once launch has settled (Home or the launch tab ready), the other tab roots load out of sight one after another
+  (Search, Messages, Profile, 1.5 s apart; signed in only), and the web view factory keeps one spare page web view whose
+  web content process is already running (an empty document on Instagram's origin from a string: no scripts, no network).
+  The next page that is not Home takes it and skips WebKit's process launch (about 0.6 s). Pre-loading opens no thread,
+  story or notifications page; memory is what the visited tabs would hold anyway, brought forward, plus the spare.
+  `SHELL_NO_PRELOAD=1` (DEBUG) turns both off for comparisons.
+
 ### 3.7 Message notifications
 
 Local notifications for new direct messages. There is no backend, no Instagram API and a `WKWebView`

@@ -41,6 +41,25 @@ final class WebPageFactory {
             if let receiver { bridge.register(receiver, for: webView) }
             return webView
         }
+        // Any other page takes the spare, whose web content process is already running (prepareSpare).
+        if boot.role == .page, !boot.storiesSlot, let spare, spare.isReady {
+            self.spare = nil
+            let webView = spare.webView
+            webView.navigationDelegate = nil
+            boots.object(forKey: webView)?.boot = boot
+            install(boot, in: webView)
+            if let receiver { bridge.register(receiver, for: webView) }
+            #if DEBUG
+            Diagnostics.record("spare-adopted")
+            #endif
+            // The next one, once this push has had the CPU to itself.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.prepareSpare() }
+            return webView
+        }
+        return createWebView(boot: boot, receiver: receiver)
+    }
+
+    private func createWebView(boot: UserScripts.Boot, receiver: WebBridgeReceiver?) -> WKWebView {
         #if DEBUG
         Diagnostics.launchMark("first-webview")
         #endif
@@ -122,6 +141,36 @@ final class WebPageFactory {
     private static let viewportLock = WKUserScript(source: """
         (function(){try{var m=document.querySelector('meta[name="viewport"]');if(!m){m=document.createElement('meta');m.name='viewport';m.content='width=device-width, initial-scale=1';(document.head||document.documentElement).appendChild(m);}var parts=(m.content||'').split(',').map(function(p){return p.trim();}).filter(function(p){return p&&!/^(maximum-scale|minimum-scale|user-scalable)\\s*=/i.test(p);});parts.push('minimum-scale=1','maximum-scale=1','user-scalable=no');var next=parts.join(', ');if(m.content!==next)m.content=next;}catch(_){}})();
         """, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
+
+    // MARK: Spare web view
+
+    /// One page web view kept with its web content process already running, so a push or a tab's first page does not
+    /// wait for WebKit to launch a process (about 0.6 s on the simulator, 2026-12-16: page created -> provisional
+    /// navigation). Its document is an empty page on Instagram's origin loaded from a string: no user scripts (installed
+    /// at adoption), no network request, no bridge messages. The next same-site load in it keeps the process.
+    private var spare: Spare?
+
+    private final class Spare: NSObject, WKNavigationDelegate {
+        let webView: WKWebView
+        var isReady = false
+        init(webView: WKWebView) { self.webView = webView }
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { isReady = true }
+        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+            // Only the empty document itself.
+            decisionHandler(action.request.url?.host == "www.instagram.com" && action.navigationType == .other ? .allow : .cancel)
+        }
+    }
+
+    /// Prepares the spare (no-op while one exists). Called once launch has settled and after each adoption.
+    func prepareSpare() {
+        guard spare == nil else { return }
+        let webView = createWebView(boot: UserScripts.Boot(role: .page), receiver: nil)
+        webView.configuration.userContentController.removeAllUserScripts()
+        let spare = Spare(webView: webView)
+        webView.navigationDelegate = spare
+        webView.loadHTMLString("<!doctype html><meta charset=\"utf-8\">", baseURL: URL(string: "https://www.instagram.com/"))
+        self.spare = spare
+    }
 
     // MARK: Launch pre-warm
 

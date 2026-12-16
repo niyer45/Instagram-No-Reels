@@ -58,7 +58,7 @@ final class RootTabBarController: UIViewController {
         #if DEBUG
         if let tab = DebugLaunchOptions.tab { show(tab) }
         if let url = DebugLaunchOptions.openURL {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.environment.router.open(url, from: nil) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + (DebugLaunchOptions.openAfterSeconds ?? 1)) { [weak self] in self?.environment.router.open(url, from: nil) }
         }
         presentDebugSurface()
         #endif
@@ -192,6 +192,49 @@ final class RootTabBarController: UIViewController {
     private func launchReady() {
         onLaunchReady?()
         onLaunchReady = nil
+        if !preloadScheduled {
+            preloadScheduled = true
+            schedulePreload()
+        }
+    }
+
+    // MARK: Pre-loading (time to content)
+
+    private var preloadScheduled = false
+
+    /// Once launch has settled, the other tab roots load out of sight one after another (Search, Messages, Profile), so a
+    /// tab's first visit shows content at once instead of a 3-6 s skeleton (2026-12-16 measurements), and a spare web
+    /// view gets a running web content process for the next push (WebPageFactory.prepareSpare). Signed in only. The
+    /// pages load their own roots as on a tap: no thread, story or notifications page is opened in the background
+    /// (the inbox list is what the message watcher loads anyway), and an off-screen page reports nothing as seen.
+    private func schedulePreload() {
+        #if DEBUG
+        if DebugLaunchOptions.noPreload { return }
+        #endif
+        for (index, tab) in [TabItem.search, .messages, .profile].enumerated() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5 + Double(index) * 1.5) { [weak self] in self?.preload(tab) }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6.5) { [weak self] in
+            guard let self, self.environment.account.session == .signedIn else { return }
+            self.environment.webFactory.prepareSpare()
+        }
+    }
+
+    private func preload(_ tab: TabItem) {
+        guard navigations[tab] == nil, environment.account.session == .signedIn, isViewLoaded else { return }
+        let navigation = makeNavigation(tab)
+        navigations[tab] = navigation
+        navigation.additionalSafeAreaInsets.bottom = tabBarSuppressed ? 0 : InstagramTabBar.height
+        // Laid out at the shell's size, so the document starts with the real viewport width.
+        navigation.view.frame = view.bounds
+        if let root = navigation.topViewController {
+            root.loadViewIfNeeded()
+            root.view.frame = view.bounds
+            root.view.layoutIfNeeded()
+        }
+        #if DEBUG
+        Diagnostics.record("tab-preloaded", labels: ["tab": "\(tab)"])
+        #endif
     }
 
     /// Rebuilds every tab from its root route (after signing in or out).

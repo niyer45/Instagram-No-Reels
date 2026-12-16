@@ -81,6 +81,23 @@ enum Diagnostics {
         return Date(timeIntervalSince1970: TimeInterval(start.tv_sec) + TimeInterval(start.tv_usec) / 1_000_000)
     }()
 
+    // MARK: Page timing
+
+    /// Appends one page's time-to-content record (page kind, placement and milliseconds only) to Caches/page-timing.jsonl,
+    /// keeping the newest 300 lines (Tools/page-timing.sh summarises them).
+    @MainActor
+    static func pageTiming(_ record: [String: Any]) {
+        guard JSONSerialization.isValidJSONObject(record), let data = try? JSONSerialization.data(withJSONObject: record, options: [.sortedKeys]),
+              let line = String(data: data, encoding: .utf8),
+              let directory = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return }
+        let file = directory.appendingPathComponent("page-timing.jsonl")
+        var lines = ((try? String(contentsOf: file, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
+        lines.append(line)
+        if lines.count > 300 { lines.removeFirst(lines.count - 300) }
+        try? (lines.joined(separator: "\n") + "\n").write(to: file, atomically: true, encoding: .utf8)
+        logger.debug("page-timing \(line, privacy: .public)")
+    }
+
     // MARK: Page outlines
 
     private static let outlineCaptures: Set<String> = ["ready", "ready-3s", "refresh-start", "refresh-loading", "refresh-end", "scrolled", "search-ready", "search-ready-3s", "search-focus", "inbox-ready", "dialog-open", "nav-blocked"]

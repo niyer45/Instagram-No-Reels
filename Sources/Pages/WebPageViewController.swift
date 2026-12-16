@@ -100,6 +100,9 @@ class WebPageViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
         self.route = url.map { Route(url: $0) } ?? Route(kind: placement == .tabRoot(.profile) ? .profile : .other)
         self.isLoginContent = route.kind == .login
         super.init(nibName: nil, bundle: nil)
+        #if DEBUG
+        timing.mark("created")
+        #endif
     }
 
     @available(*, unavailable)
@@ -153,6 +156,9 @@ class WebPageViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        #if DEBUG
+        timing.mark("viewDidLoad")
+        #endif
         view.backgroundColor = environment.theme.background
         installWebView()
         // Start WebKit's work before building the native header and skeleton (launch and push speed).
@@ -429,6 +435,9 @@ class WebPageViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
     // MARK: Loading and readiness
 
     func load(_ url: URL) {
+        #if DEBUG
+        timing.mark("load")
+        #endif
         self.url = url
         route = Route(url: url)
         hasCommitted = false
@@ -461,10 +470,12 @@ class WebPageViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
     /// Reloads with the skeleton up (tab re-tap, retry, Content filters reload, reconnect).
     func reload() {
         if hibernation != nil { wake(restoringScroll: false); return }
-        guard let url = webView.url ?? url else { reloadWithoutURL(); return }
+        // Before the first commit the web view may still show the spare's empty document (WebPageFactory.prepareSpare).
+        let current = hasCommitted ? webView.url : nil
+        guard let url = current ?? url else { reloadWithoutURL(); return }
         cancelRefresh()
         beginLoading()
-        if webView.url == nil { webView.load(URLRequest(url: url)) } else { webView.reload() }
+        if current == nil { webView.load(URLRequest(url: url)) } else { webView.reload() }
     }
 
     /// `reload()` on a page that has no address yet (the Profile tab waiting for the signed-in username).
@@ -536,6 +547,9 @@ class WebPageViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
             UIView.animate(withDuration: 0.2, animations: { cover.alpha = 0 }) { _ in
                 host?.willMove(toParent: nil)
                 cover.removeFromSuperview()
+                #if DEBUG
+                self.writeTiming()
+                #endif
                 host?.removeFromParent()
             }
         }
@@ -652,6 +666,9 @@ class WebPageViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        #if DEBUG
+        timing.mark("appear")
+        #endif
         appearances += 1
         coverSnapshot = nil
         if hibernation != nil {
@@ -735,7 +752,7 @@ class WebPageViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
     @discardableResult
     private func unload() -> Bool {
         guard isViewLoaded, hibernation == nil, viewIfLoaded?.window == nil, placement != .modal,
-              let current = webViewStorage?.url ?? url, current.scheme == "https" else { return false }
+              let current = (hasCommitted ? webViewStorage?.url : nil) ?? url, current.scheme == "https" else { return false }
         hibernation = Hibernation(url: current, offset: terminationOffset ?? webView.scrollView.contentOffset)
         inboxThreads = nil
         timeoutTimer?.invalidate()
@@ -1040,6 +1057,45 @@ class WebPageViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
         [rect.minX, rect.minY, rect.width, rect.height].map { $0.isFinite ? Int($0.rounded()) : 0 }
     }
 
+    // MARK: Page timing (DEBUG)
+
+    /// Time to content of this page's first document (DEBUG): native milestones and the document's own navigation
+    /// timing, ms since the page controller was created. Page kind and numbers only.
+    let timing = PageTiming()
+
+    /// Writes the record once, when the skeleton has gone; adds the document's navigation and readiness timing.
+    private func writeTiming() {
+        guard !timing.written else { return }
+        timing.mark("revealed")
+        timing.written = true
+        let placementLabel: String
+        switch placement {
+        case .tabRoot(let tab): placementLabel = "root-\(tab)"
+        case .pushed: placementLabel = "pushed"
+        case .modal: placementLabel = "modal"
+        }
+        let marks = timing.marks
+        let created = timing.start
+        let kind = route.kind.rawValue
+        webViewStorage?.evaluateJavaScript("window.__instagram&&window.__instagram.timing?window.__instagram.timing():null") { result, _ in
+            var record: [String: Any] = ["kind": kind, "placement": placementLabel, "native": marks]
+            if let web = result as? [String: Any], let origin = web["origin"] as? Double {
+                // The document's time origin on the page controller's clock.
+                let offset = origin - created.timeIntervalSince1970 * 1000
+                var page: [String: Any] = ["origin": Int(offset.rounded())]
+                for key in ["responseStart", "responseEnd", "domInteractive", "domContentLoaded", "load", "fcp", "firstTrue", "ready"] {
+                    if let value = web[key] as? Double, value > 0 { page[key] = Int((value + offset).rounded()) }
+                }
+                page["fallback"] = web["fallback"] as? Bool ?? false
+                // Bridge.js chrome-scan cost before `ready` (ms of main-thread JS, and how many scans).
+                if let cost = web["scanMs"] as? Double { page["scanMs"] = Int(cost) }
+                if let scans = web["scans"] as? Double { page["scans"] = Int(scans) }
+                record["page"] = page
+            }
+            Diagnostics.pageTiming(record)
+        }
+    }
+
     // MARK: Dialog and blocked-navigation captures (DEBUG)
 
     /// When each question capture (`dialog-open`, `nav-blocked`) last ran on this page: at most one per 2 s.
@@ -1126,6 +1182,9 @@ class WebPageViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
         case .navigate(let target):
             environment.router.open(target, from: self)
         case .ready(let readyKind):
+            #if DEBUG
+            timing.mark("readyMessage")
+            #endif
             if readyKind == .login {
                 if !ignoresLoginSignal {
                     setLoginContent(true)
@@ -1304,11 +1363,17 @@ class WebPageViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        #if DEBUG
+        timing.mark("provisional")
+        #endif
         if !isRefreshing && isReady { beginLoading() }
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         hasCommitted = true
+        #if DEBUG
+        timing.mark("commit")
+        #endif
         inboxThreads = nil
         signedInReady = false
         setDialogOpen(false)
@@ -1318,6 +1383,12 @@ class WebPageViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
             if next != route { route = next; updateTitle() }
             setLoginContent(next.kind == .login)
         }
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        #if DEBUG
+        timing.mark("finish")
+        #endif
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { failed(error, provisional: false) }
@@ -1370,7 +1441,7 @@ class WebPageViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
         showSkeleton()
         startTimeout()
         pendingScrollRestore = offset.y > 1 ? offset : nil
-        if let current = webView.url ?? url { webView.load(URLRequest(url: current)) }
+        if let current = (hasCommitted ? webView.url : nil) ?? url { webView.load(URLRequest(url: current)) }
     }
 
     // MARK: WKUIDelegate

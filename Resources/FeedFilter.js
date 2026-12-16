@@ -320,6 +320,23 @@ window.addEventListener('wheel',event=>{if(event.isTrusted)continueOnIntent(even
 window.addEventListener('scroll',event=>{
  const y=window.scrollY||0;if(event.isTrusted)continueOnIntent(y>lastScrollY);lastScrollY=y;
 },{passive:true,capture:true});
+// The Following feed's first page can hold only hidden cards (seen 2026-12-16: three Reels, each collapsed to 1 px).
+// Instagram fetches the next page from a scroll event, and with nothing visible there is nothing to scroll, so the feed sat
+// on Instagram's spinner and Home waited for its 8 s readiness fallback. While no card is shown and Instagram's loader is in
+// the first viewport, a scroll event is dispatched (at most every 700 ms, 8 times per document) so Instagram's own
+// pagination continues as it would for a person scrolling; it stops at the first shown card or the caught-up card.
+let emptyNudges=0,lastNudge=-Infinity,nudgeTimer=0;
+function nudgeEmptyFeed(shown){
+ if(shown>0||emptyNudges>=8||document.querySelector('[data-instagram-caught-up]'))return;
+ const t=Date.now();if(t-lastNudge<700){if(!nudgeTimer)nudgeTimer=setTimeout(()=>{nudgeTimer=0;scan();},700-(t-lastNudge)+10);return;}
+ const viewport=window.innerHeight||0;
+ const loader=[...document.querySelectorAll('main [role="progressbar"],main [data-visualcompletion="loading-state"],main svg[aria-label^="Loading"]')].some(node=>{const r=node.getBoundingClientRect();return r.height>0&&r.top<viewport&&r.bottom>0;});
+ if(!loader)return;
+ lastNudge=t;emptyNudges++;
+ try{window.dispatchEvent(new Event('scroll'));}catch(_){}
+ // No mutation may follow if the page did not load anything: look again.
+ if(!nudgeTimer)nudgeTimer=setTimeout(()=>{nudgeTimer=0;scan();},750);
+}
 /** Pages that can hold posts: the feed, Search, post and profile pages, and hashtag/location/people/keyword pages. Elsewhere
     (inbox, threads, settings, notifications) a scan only keeps the mode, login and status current. */
 function contentPage(mode){return mode==='feed'||mode==='search'||code(location.href)!==null||profileHandle(location.href)!==null||mode==='other'&&/^\/explore\//i.test(location.pathname);}
@@ -390,6 +407,7 @@ function scan(full=false){queued=false;full=full===true||fullPending;fullPending
  const followingFeedAvailable=[...document.querySelectorAll('a[href*="variant=following"]')].some(a=>{try{const u=new URL(a.getAttribute('href'),location.href);return official(u.href)&&u.pathname==='/'&&u.searchParams.get('variant')==='following';}catch(_){return false;}});
  const payload={homeFeed:mode==='feed',state,followingFeedAvailable,shown,hidden,reason,recordTrue:counts.t,recordFalse:counts.f,recordUnknown:counts.u,cardWithAuthor,metadataRecords:records.size,haveFollowing:allowed.size>0||counts.t>0,postCandidates:articles.length,articleCount:document.querySelectorAll('article').length,headerCount:document.querySelectorAll('article header').length,h2Count:document.querySelectorAll('main h2').length,permalinkCount:document.querySelectorAll('main a[href*="/p/"]').length};
  refreshPaginationObservers();
+ if(mode==='feed'&&followingFeed)nudgeEmptyFeed(shown);
  const key=JSON.stringify(payload);if(key!==lastStatus){lastStatus=key;post('status',payload);}
  // Place optional controls inside the original settings menu only.
  for(const menu of document.querySelectorAll('[role="menu"]'))if(/\b(settings|your activity)\b/i.test(menu.textContent||'')&&!menu.querySelector('[data-following-controls]')){const button=document.createElement('button');button.textContent='Following filter settings';button.setAttribute('data-following-controls','yes');button.onclick=()=>post('openControls',{});menu.appendChild(button);}
