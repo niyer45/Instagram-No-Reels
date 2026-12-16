@@ -73,6 +73,11 @@ final class PageHeaderView: UIView {
         }
     }
 
+    /// Hides the trailing buttons (an in-place panel is open) without removing them.
+    func setTrailingHidden(_ hidden: Bool) {
+        trailingStack.isHidden = hidden
+    }
+
     func apply(background: UIColor, hairline color: UIColor) {
         backgroundColor = background
         hairline.backgroundColor = color

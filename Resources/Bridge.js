@@ -252,6 +252,8 @@ window.__instagram=Object.freeze({
  dialogState(){try{return role==='page'?dialogState():0;}catch(_){return 0;}},
  /** Native header button tapped: clicks the web control it stands for (reportHeaderActions). */
  headerAction(id){try{return role==='page'&&clickHeaderAction(id);}catch(_){return false;}},
+ /** Native back on an open in-place panel (scanPanel): clicks Instagram's own back control. */
+ closePanel(){try{return role==='page'&&closePanel();}catch(_){return false;}},
  get currentPolicy(){return policy;}
 });
 applyLayout();armRefreshFailsafe();
@@ -1352,6 +1354,43 @@ if(role==='page'&&typeof MutationObserver==='function')new MutationObserver(tabI
 if(role==='page')window.addEventListener('load',tabInboxQueue);
 // --- end Tabs ---
 
+/* In-place panels (thread Details). The thread's (i) opens Instagram's Details panel without a route change (seen
+   2026-12-15: an absolute overlay over the conversation whose 61 px header row holds a role=button with a "Back" glyph
+   and the title "Details"). Its header is hidden (`data-native-hidden="panel-header"`), its back control marked
+   `data-native-panel-back`, and native is told `panel {open, title}` (title from PANEL_TITLES only, else null): the native
+   header then reads the title, hides its actions, and its back chevron / back swipe call __instagram.closePanel(), which
+   clicks Instagram's own back control. Thread pages only. */
+const PANEL_TITLES=new Map([['details','details'],['nicknames','nicknames'],['themes','themes'],['members','members']]);
+function findPanel(){
+ for(const glyph of document.querySelectorAll('svg[aria-label="Back"]')){
+  if(glyph.closest(TOP_BAR_MARKED+',[data-native-top-bar-wrapper],[role="dialog"],[aria-modal="true"]'))continue;
+  const control=glyph.closest('[role="button"],button');const row=control&&control.parentElement;if(!row||row===document.body)continue;
+  const marked=!!row.closest('[data-native-hidden="panel-header"]');
+  if(!marked){const box=control.getBoundingClientRect();if(!(box.width>0&&box.height>0))continue;}
+  const leaf=Array.from(row.querySelectorAll('span,div,h1,h2,h3')).find(node=>!node.children.length&&!control.contains(node)&&tabText(node));
+  if(!leaf)continue;
+  // The header: the row and its single-child wrappers up to 90 px tall (the thread panel's 61 px padding wrapper).
+  let header=row;
+  for(let depth=0;depth<3&&header.parentElement&&header.parentElement!==document.body&&header.parentElement.children.length===1;depth++){
+   const parent=header.parentElement;if(!marked&&parent.getBoundingClientRect().height>90)break;header=parent;}
+  return {header,control,title:PANEL_TITLES.get(tabText(leaf).toLowerCase())||null};
+ }
+ return null;
+}
+let lastPanel='{"open":false,"title":null}';
+function scanPanel(){
+ if(role!=='page')return;
+ const panel=layout.hideChrome&&classify(location.pathname).kind==='thread'?findPanel():null;
+ for(const old of document.querySelectorAll('[data-native-hidden="panel-header"]'))if(!panel||old!==panel.header)old.removeAttribute('data-native-hidden');
+ for(const old of document.querySelectorAll('[data-native-panel-back]'))if(!panel||old!==panel.control)old.removeAttribute('data-native-panel-back');
+ if(panel){tabSet(panel.header,'data-native-hidden','panel-header');tabSet(panel.control,'data-native-panel-back');}
+ const state={open:!!panel,title:panel?panel.title:null},key=JSON.stringify(state);
+ if(key!==lastPanel){lastPanel=key;post('panel',state);}
+}
+function closePanel(){
+ const control=document.querySelector('[data-native-panel-back]');if(!control||typeof control.click!=='function')return false;
+ control.click();return true;
+}
 /** Reports the page's header actions to native when they change (fixed kinds and our own ids only). */
 let lastHeaderActions='';
 function reportHeaderActions(){
@@ -1373,7 +1412,7 @@ function onMutation(){
  if(role==='tray'){scanTray();return;}
  if(followingBar&&layout.hideChrome&&(!followingBar.isConnected||followingBar.getAttribute('data-native-hidden')!=='following-bar')&&isHome()){followingBar=null;findFollowingBar();}
  queueFrame();
- if(!chromeQueued){chromeQueued=true;const run=()=>{chromeQueued=false;if(reverting)return;applyLayout();scanChrome();scanTabs();markHeaderSpacers();reportHeaderActions();requestTheme();postRoute();};
+ if(!chromeQueued){chromeQueued=true;const run=()=>{chromeQueued=false;if(reverting)return;applyLayout();scanChrome();scanTabs();markHeaderSpacers();scanPanel();reportHeaderActions();requestTheme();postRoute();};
   if(typeof requestAnimationFrame==='function')requestAnimationFrame(run);else setTimeout(run,16);}
 }
 new MutationObserver(onMutation).observe(document,{childList:true,subtree:true});

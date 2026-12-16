@@ -20,5 +20,7 @@ enum HeaderActionChecks {
         check(HeaderAction.clickScript(for: "h7") == "window.__instagram&&window.__instagram.headerAction(\"h7\")", "click script embeds a valid id")
         check(HeaderAction.Kind.allCases.allSatisfy { !$0.accessibilityLabel.isEmpty }, "every kind has an accessibility label")
         check(HeaderAction.Kind.allCases.filter { $0.title != nil } == [.chat, .next, .done, .save], "text kinds are the words only")
+        check(PanelTitle(rawValue: "details")?.text == "Details" && PanelTitle(rawValue: "Block") == nil, "panel titles are a fixed set")
+        check(PanelTitle.allCases.allSatisfy { !$0.text.isEmpty }, "every panel title has text")
     }
 }

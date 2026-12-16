@@ -326,7 +326,30 @@ class WebPageViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
     private func popFromHeader() {
         guard let navigation = navigationController, navigation.topViewController === self,
               navigation.transitionCoordinator == nil else { return }
+        // An in-place web panel (a thread's Details) closes first, back to the conversation.
+        if isPanelOpen { closePanel(); return }
         navigation.popViewController(animated: true)
+    }
+
+    // MARK: In-place panels
+
+    /// Instagram has an in-place panel open over this page (Bridge.js `panel`: a thread's Details, no route change). The
+    /// header then shows the panel's title without the page's actions, and back closes the panel instead of the page.
+    private(set) var isPanelOpen = false
+    private var panelTitle: PanelTitle?
+
+    private func setPanel(open: Bool, title: PanelTitle?) {
+        guard placement == .pushed else { return }
+        isPanelOpen = open
+        panelTitle = open ? title : nil
+        pageHeader?.setTrailingHidden(open)
+        updateTitle()
+    }
+
+    /// Back on an open panel: clicks Instagram's own back control (Bridge.js `closePanel`); the page reports the
+    /// panel closed, which restores the title and actions.
+    func closePanel() {
+        webViewStorage?.evaluateJavaScript("window.__instagram&&window.__instagram.closePanel()", completionHandler: nil)
     }
 
     // MARK: Header actions
@@ -387,6 +410,7 @@ class WebPageViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
     /// changes after @Published fires). Never creates a web view (an unloaded page has released its own).
     private func updateTitle(ownUsername: String?) {
         guard let header = pageHeader else { return }
+        if isPanelOpen, let panelTitle { header.title = panelTitle.text; return }
         header.title = route.title(query: (webViewStorage?.url ?? url)?.query ?? "", webTitle: webTitle, ownUsername: ownUsername)
     }
 
@@ -1152,6 +1176,8 @@ class WebPageViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
             #endif
         case .headerActions(let actions):
             setHeaderActions(actions)
+        case .panel(let open, let title):
+            setPanel(open: open, title: title)
         case .inboxState(let threads):
             // The visible Messages tab's own inbox: those threads are seen (message notifications' baseline).
             if route.kind == .inbox {
@@ -1286,6 +1312,7 @@ class WebPageViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
         inboxThreads = nil
         signedInReady = false
         setDialogOpen(false)
+        if isPanelOpen { setPanel(open: false, title: nil) }
         if let current = webView.url {
             let next = Route(url: current)
             if next != route { route = next; updateTitle() }

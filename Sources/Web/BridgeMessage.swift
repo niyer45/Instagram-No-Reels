@@ -21,6 +21,7 @@ enum BridgeMessage: Equatable {
     case openControls
     case inboxState([InboxThread])
     case headerActions([HeaderAction])
+    case panel(open: Bool, title: PanelTitle?)
 
     private struct Envelope: Decodable { let type: String }
     private struct RouteBody: Decodable { let path: String; let search: String; let title: String? }
@@ -33,6 +34,7 @@ enum BridgeMessage: Equatable {
     private struct TopBody: Decodable { let top: Double }
     private struct InboxBody: Decodable { let threads: [InboxThread] }
     private struct ActionsBody: Decodable { let actions: [HeaderAction] }
+    private struct PanelBody: Decodable { let open: Bool; let title: String? }
     private struct IdleBody: Decodable { let idle: Bool; let top: Double }
     private struct BlockedBody: Decodable { let shape: String; let decision: String }
 
@@ -96,6 +98,10 @@ enum BridgeMessage: Equatable {
         case "headerActions":
             guard let value = read(ActionsBody.self), HeaderAction.isValid(value.actions) else { return nil }
             return .headerActions(value.actions)
+        case "panel":
+            guard let value = read(PanelBody.self) else { return nil }
+            // An unknown title is no title (the page keeps its own); a closed panel has none.
+            return .panel(open: value.open, title: value.open ? value.title.flatMap(PanelTitle.init(rawValue:)) : nil)
         case "inboxState":
             guard let value = read(InboxBody.self), InboxThread.isValid(value.threads) else { return nil }
             return .inboxState(value.threads)

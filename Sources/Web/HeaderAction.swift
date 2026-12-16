@@ -64,3 +64,18 @@ struct HeaderAction: Equatable, Decodable {
         return "window.__instagram&&window.__instagram.headerAction(\"\(id)\")"
     }
 }
+
+/// An in-place web panel open over a page (Bridge.js `panel`): a thread's Details. Native titles its header with it and
+/// closes the panel (Instagram's own back control) on back instead of popping the page. Fixed titles only.
+enum PanelTitle: String, Decodable, CaseIterable {
+    case details, nicknames, themes, members
+
+    var text: String {
+        switch self {
+        case .details: return "Details"
+        case .nicknames: return "Nicknames"
+        case .themes: return "Themes"
+        case .members: return "Members"
+        }
+    }
+}

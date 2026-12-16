@@ -110,7 +110,7 @@ test('NativeSkin.css: grid reflow, title, focus ring, link colour and full-heigh
  assert.match(skin,/\[data-native-grid="reels"\] \{[^}]*display: grid !important;[^}]*repeat\(3, minmax\(0, 1fr\)\)/);
  assert.match(skin,/\[data-native-grid-cell="reel"\] \{ display: none !important; \}/);
  assert.match(skin,/\[data-native-profile-title\] \{ display: none !important; \}/);
- assert.match(skin,/\[data-native-profile-title="row"\] \{[^}]*position: absolute !important;[^}]*opacity: 0 !important;/,'the "…" row stays laid out as the popover anchor');
+ assert.match(skin,/\[data-native-profile-title="row"\] \{[^}]*position: fixed !important;[^}]*opacity: 0 !important;/,'the "…" row stays laid out as the popover anchor');
  assert.match(skin,/\[data-native-search-username\] \{[^}]*color: var\(--native-text\) !important;/);
  assert.match(skin,/\[role="menuitem"\]\) \{ outline: none !important; \}/);
  assert.match(skin,/--mobile-nav-height: 0px !important;\s*--revamp-nav-bottom-toolbar-height: 0px !important;/);
@@ -143,4 +143,44 @@ test('a native bar\'s single-child wrappers are hidden with it, and unmarked whe
  p.info.setAttribute('aria-label','Something else');p.info.children[0].setAttribute('aria-label','Something else');p.scan();
  assert.equal(p.bar.getAttribute('data-native-top-bar'),'partial');assert.equal(p.inner.getAttribute('data-native-top-bar-wrapper'),null);
  assert.match(skin,/:is\(\[data-native-top-bar="native"\], \[data-native-top-bar-wrapper\]\) \{ display: none !important; \}/);
+});
+
+// --- Follow-up 2: in-place panels (thread Details), menu focus rings ---
+function threadWithPanel(){
+ return (body,api)=>{
+  api.info=h('div',{role:'button'},[h('svg',{'aria-label':'Conversation information'})],rect(10,354,40,40));
+  api.bar=h('div',{},[h('div',{},[h('div',{role:'button'},[h('svg',{'aria-label':'Back'})],rect(10,8,40,40)),h('h2',{},[],{text:'x',...rect(14,100,48,13)}),api.info],rect(8,8,386,44))],rect(0,0,402,61));
+  api.thread=h('div',{},[api.bar,h('div',{},[h('textarea',{},[],rect(600,30,300,20))],rect(61,0,402,640))],rect(0,0,402,734));
+  body.appendChild(api.thread);
+  api.openPanel=()=>{
+   api.back=h('div',{role:'button'},[h('div',{},[h('svg',{'aria-label':'Back'})])],rect(10,8,40,40));
+   api.panelRow=h('div',{},[api.back,h('div',{},[h('span',{},[],{text:'Details',...rect(23,60,65,15)})],rect(23,60,334,15))],rect(8,8,386,44));
+   api.panelHeader=h('div',{},[api.panelRow],rect(0,0,402,61));
+   api.panel=h('div',{},[h('div',{},[api.panelHeader,h('div',{},[],{text:'Mute messages',...rect(61,0,402,600)})],rect(0,0,402,734))],{...rect(0,0,402,734),css:{position:'absolute'}});
+   body.appendChild(api.panel);api.scan();
+  };
+ };
+}
+const lastPanel=p=>JSON.parse(JSON.stringify(p.of('panel').at(-1)||null));
+test('a thread\'s in-place Details panel: its header is hidden, native is told the fixed title, and closePanel clicks Instagram\'s back',()=>{
+ const p=page('/direct/t/1/',threadWithPanel());
+ assert.equal(p.of('panel').length,0,'nothing reported while closed');
+ p.openPanel();
+ assert.deepEqual(lastPanel(p),{type:'panel',open:true,title:'details'});
+ assert.equal(p.panelHeader.getAttribute('data-native-hidden'),'panel-header');
+ assert.equal(p.bar.getAttribute('data-native-hidden'),null,'the thread bar is not the panel');
+ assert.equal(p.window.__instagram.closePanel(),true);assert.equal(p.back.clicked,1);
+ // Instagram removes the panel: closed is reported once and the marks go.
+ p.body.children.splice(p.body.children.indexOf(p.panel),1);p.scan();
+ assert.deepEqual(lastPanel(p),{type:'panel',open:false,title:null});assert.equal(p.window.__instagram.closePanel(),false);
+ p.scan();assert.equal(p.of('panel').length,2,'reported only on change');
+});
+test('an unknown panel title is reported as null; panels are only looked for on threads',()=>{
+ const p=page('/direct/t/1/',threadWithPanel());p.openPanel();
+ p.panelRow.children[1].children[0].text='Something';p.scan();
+ assert.deepEqual(lastPanel(p),{type:'panel',open:true,title:null});
+ const q=page('/bob/',threadWithPanel());q.openPanel();assert.equal(q.of('panel').length,0);
+});
+test('NativeSkin.css switches Instagram\'s focus-ring variables off inside dialogs and menus',()=>{
+ assert.match(skin,/:is\(\[role="dialog"\], \[role="menu"\], \[role="listbox"\]\) \* \{\s*--focus-ring-shadow-inset: none !important;/);
 });

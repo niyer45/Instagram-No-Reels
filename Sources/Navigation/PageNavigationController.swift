@@ -81,6 +81,16 @@ final class PageNavigationController: UINavigationController, UIGestureRecognize
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard viewControllers.count > 1, transitionCoordinator == nil else { return false }
+        let begins = popGestureShouldBegin(gestureRecognizer)
+        // A back swipe on a page with an in-place web panel open (a thread's Details) closes the panel, not the page.
+        if begins, let page = topViewController as? WebPageViewController, page.isPanelOpen {
+            page.closePanel()
+            return false
+        }
+        return begins
+    }
+
+    private func popGestureShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard let contentPop = contentPopGesture, gestureRecognizer === contentPop else { return true }
         // The content swipe is a rightward, mostly horizontal pan that does not start on a scroller that can still
         // scroll back towards its start.

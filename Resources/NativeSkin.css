@@ -28,6 +28,15 @@ img, svg, video { -webkit-user-drag: none; }
    `outline: var(--focus-ring-outline-link)` whatever the state (seen 2026-12-15 on Notifications: a 2 px blue `outline: auto`
    bar under the focused "Follow requests" row). Native rows and buttons have no focus ring; text fields keep theirs. */
 :is(a, button, [role="button"], [role="link"], [role="tab"], [role="menuitem"]) { outline: none !important; }
+/* Menu and dialog items draw their focus ring as an inset box-shadow overlay, `box-shadow: var(--focus-ring-shadow-inset)`
+   (seen 2026-12-15: the first item of another profile's "…" menu, focused when the menu opens, showed a blue box). The
+   ring variables are switched off inside dialogs and menus; text fields there use their own border styling. */
+:is([role="dialog"], [role="menu"], [role="listbox"]),
+:is([role="dialog"], [role="menu"], [role="listbox"]) * {
+  --focus-ring-shadow-inset: none !important;
+  --focus-ring-shadow-default: none !important;
+  --focus-ring-outline-link: none !important;
+}
 /* Message and comment text can be selected and copied (Instagram renders message and comment text in dir="auto" nodes). */
 html[data-native-page="thread"] [dir="auto"],
 html[data-native-page="comments"] [dir="auto"],
@@ -385,10 +394,11 @@ html[data-native-page="profile"] [data-native-profile-button]:active { opacity: 
 html[data-native-chrome="hidden"][data-native-page="profile"] [data-native-profile-title] { display: none !important; }
 /* The username row whose "…" moved to the native header (Bridge.js headerActions): out of the flow, invisible and untappable,
    but still laid out as a 44×1 px box at the top right, because Instagram anchors the "…" popover menu to that button
-   (seen 2026-12-15: with display:none the menu opened with a zero rect and never showed). */
+   (seen 2026-12-15: with display:none the menu opened with a zero rect and never showed). Fixed to the web view's top
+   right, so the menu opens just under the native "…" whatever the scroll position. */
 html[data-native-chrome="hidden"][data-native-page="profile"] [data-native-profile-title="row"] {
   display: block !important;
-  position: absolute !important;
+  position: fixed !important;
   top: 0 !important;
   right: 0 !important;
   left: auto !important;

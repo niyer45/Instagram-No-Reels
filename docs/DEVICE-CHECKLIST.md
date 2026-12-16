@@ -350,3 +350,5 @@ confirmed there by screenshot; re-check on a device.
 - [ ] New message: no strip; the native "Next" is grey until a recipient is selected, then blue, and tapping it continues as Instagram's did. Same for any "Chat"/"Done" bars.
 - [ ] Other profiles: native "…" at top right; it opens Instagram's menu near the top right; the avatar and counts start right under the header.
 - [ ] Own profile: no "Note…" bubble; avatar and counts aligned at the top with no gap.
+- [ ] Thread (i): the native header reads "Details" (no (i)), Instagram's own "← Details" row is gone; the native back chevron and a right swipe both close Details and return to the conversation with the contact's name and (i), without leaving the thread. Change nothing inside Details.
+- [ ] Another profile's "…" menu opens about 30 pt under the native header at the right, with no blue box around its first item.
