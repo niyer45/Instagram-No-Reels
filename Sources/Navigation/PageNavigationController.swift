@@ -136,17 +136,25 @@ final class PageNavigationController: UINavigationController, UIGestureRecognize
     /// The shell's tab bar (drawn by the root container above every tab).
     private var tabBar: InstagramTabBar? { (parent as? RootTabBarController)?.tabBar }
 
+    /// Signed out, the shell hides the tab bar whatever the stack shows (RootTabBarController).
+    private var shellSuppressesTabBar: Bool { (parent as? RootTabBarController)?.tabBarSuppressed == true }
+
+    /// Applies this stack's tab bar state again (the shell's signed-out state changed).
+    func updateTabBarVisibility() { setTabBar(hidden: hidesTabBar(through: topViewController)) }
+
     private func setTabBar(hidden: Bool) {
         tabBarHidden = hidden
         guard let bar = tabBar else { return }
-        bar.alpha = hidden ? 0 : 1
-        bar.isUserInteractionEnabled = !hidden
-        bar.accessibilityElementsHidden = hidden
+        let gone = hidden || shellSuppressesTabBar
+        bar.alpha = gone ? 0 : 1
+        bar.isUserInteractionEnabled = !gone
+        bar.accessibilityElementsHidden = gone
     }
 
     func navigationController(_ navigationController: UINavigationController, willShow viewController: UIViewController, animated: Bool) {
         let hide = hidesTabBar(through: viewController)
         guard hide != tabBarHidden, let bar = tabBar else { return }
+        guard !shellSuppressesTabBar else { setTabBar(hidden: hide); return }
         guard animated, let coordinator = transitionCoordinator,
               let from = coordinator.viewController(forKey: .from), let to = coordinator.viewController(forKey: .to) else {
             setTabBar(hidden: hide)

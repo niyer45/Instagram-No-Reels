@@ -68,6 +68,9 @@ class WebPageViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
     private var signedInReady = false
     /// Instagram has a `[role="dialog"]` open in this page (Bridge.js `dialogOpen`, polled until it closes).
     private(set) var isDialogOpen = false
+    /// An open dialog reaches the top of the web view or fills it (Bridge.js `dialogState()` = 2), so an overlaid header
+    /// would cover it; a popover menu below the header (a post's "…" menu) does not.
+    private(set) var isCoveringDialogOpen = false
     private var dialogPoll: Timer?
     private var offsetObservation: NSKeyValueObservation?
     /// Zero-size view tied to the keyboard layout guide, so a keyboard move always lays the page out again.
@@ -181,6 +184,9 @@ class WebPageViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
         keyboardTracker.isHidden = true
         keyboardTracker.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(keyboardTracker)
+        // Measured against the view's bottom edge, not the safe area (see `bottomInset`), so the guide never stands in
+        // for the bottom inset while the keyboard is down.
+        view.keyboardLayoutGuide.usesBottomSafeArea = false
         NSLayoutConstraint.activate([
             keyboardTracker.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             keyboardTracker.widthAnchor.constraint(equalToConstant: 0),
@@ -237,14 +243,25 @@ class WebPageViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
         layoutPage()
     }
 
+    /// The bottom inset the page ends at. Pages that hide the shell's tab bar (threads, New message, and pages above them)
+    /// get `additionalSafeAreaInsets.bottom = -tabBarHeight` from PageNavigationController, but UIKit does not let a negative
+    /// additional inset take back the parent's (seen on the simulator, 2026-12-15: the thread's safe-area bottom stayed
+    /// 83 pt with -49 additional, so the composer sat 49 pt above the home indicator area with blank space below). Those
+    /// pages use the window's own bottom inset (the home indicator) instead.
+    private var bottomInset: CGFloat {
+        guard additionalSafeAreaInsets.bottom < 0, let window = view.window else { return view.safeAreaInsets.bottom }
+        return window.safeAreaInsets.bottom
+    }
+
     override var prefersStatusBarHidden: Bool { isFullScreen }
 
     func layoutPage() {
         let bounds = view.bounds
         let top = isFullScreen ? 0 : view.safeAreaInsets.top
-        var bottom = isFullScreen ? bounds.maxY : bounds.maxY - view.safeAreaInsets.bottom
+        var bottom = isFullScreen ? bounds.maxY : bounds.maxY - bottomInset
         if tracksKeyboard {
-            // The guide's top is the safe-area bottom while the keyboard is down.
+            // The guide ignores the safe area (viewDidLoad), so while the keyboard is down its top is the view's bottom
+            // edge and only a shown keyboard moves the page's bottom up.
             bottom = min(bottom, view.keyboardLayoutGuide.layoutFrame.minY)
         }
         statusBarBackdrop.frame = CGRect(x: 0, y: 0, width: bounds.width, height: top)
@@ -475,8 +492,19 @@ class WebPageViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
             cover = host.view
             skeletonHost = host
         } else {
-            // Kinds without a skeleton (login, stories, create) still cover Instagram's own loader.
+            // Kinds without a skeleton (login, stories, create) still cover Instagram's own loader, with a spinner so
+            // the wait never reads as a blank screen (seen 2026-12-15: "Log in" on the logged-out landing showed black
+            // for several seconds before the form).
             cover = UIView()
+            let spinner = UIActivityIndicatorView(style: .medium)
+            spinner.color = .secondaryLabel
+            spinner.startAnimating()
+            spinner.translatesAutoresizingMaskIntoConstraints = false
+            cover.addSubview(spinner)
+            NSLayoutConstraint.activate([
+                spinner.centerXAnchor.constraint(equalTo: cover.centerXAnchor),
+                spinner.centerYAnchor.constraint(equalTo: cover.centerYAnchor),
+            ])
         }
         cover.backgroundColor = environment.theme.background
         // Swallows taps: the half-loaded document underneath must not receive them.
@@ -883,6 +911,9 @@ class WebPageViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
             snapshot?.transform = CGAffineTransform(translationX: 0, y: -hold)
             self.refreshSettle()
         }, completion: { _ in
+            // The snapshot has landed where the live page is: whatever was kept out of sight during the slide (Home's
+            // live Stories tray) shows now, under the snapshot that fades.
+            if self.refreshGeneration == settleGeneration, self.refreshPhase == .settling { self.refreshSettleDidLand() }
             UIView.animate(withDuration: 0.15, animations: { snapshot?.alpha = 0 }, completion: { _ in
                 snapshot?.removeFromSuperview()
                 if self.refreshSnapshot === snapshot { self.refreshSnapshot = nil }
@@ -996,9 +1027,12 @@ class WebPageViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
     }
     #endif
 
-    /// Hooks for Home: freeze the header at the held distance, then settle it with the posts.
+    /// Hooks for Home: freeze the header at the held distance, then settle it with the posts. `refreshSettle` runs inside
+    /// the slide-up animation, `refreshSettleDidLand` when the snapshot has landed (before it fades), `refreshDidFinish`
+    /// when the refresh is over (or cancelled).
     func refreshWillBegin(hold: CGFloat) {}
     func refreshSettle() {}
+    func refreshSettleDidLand() {}
     func refreshDidFinish() {}
 
     /// Message notifications: what this page shows on screen is seen. Bridge.js posts `inboxState` only when it
@@ -1062,7 +1096,9 @@ class WebPageViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
         case .searchFocus:
             break
         case .dialogOpen:
-            setDialogOpen(true)
+            // Covering or not is known after the first poll (Bridge.js `dialogState()`), which runs now.
+            setDialogOpen(true, covering: isCoveringDialogOpen)
+            pollDialog()
             #if DEBUG
             dialogDidOpen()
             #endif
@@ -1089,13 +1125,14 @@ class WebPageViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
 
     // MARK: Instagram dialogs
 
-    /// Called when an Instagram `[role="dialog"]` opens in this page (Bridge.js `dialogOpen`, posted on Home
-    /// and post pages) and again when the last one closes. Home overrides it to hide its header meanwhile.
+    /// Called when a covering Instagram dialog (one that reaches the top of the web view or fills it; Bridge.js
+    /// `dialogState()`) opens in this page, and again when none covers any more. Bridge.js posts `dialogOpen` on Home
+    /// and post pages. Home overrides it to hide its overlaid header meanwhile; a popover menu below the header keeps it.
     func dialogStateDidChange(open: Bool) {}
 
-    /// Bridge.js reports only the opening, so an open dialog is polled every 0.5 s until none remains.
-    /// A new document, an unload or a teardown closes it.
-    private func setDialogOpen(_ open: Bool) {
+    /// Bridge.js reports only the opening, so an open dialog is polled every 0.5 s (`dialogState()`: 0 none, 1 open,
+    /// 2 open and covering) until none remains. A new document, an unload or a teardown closes it.
+    private func setDialogOpen(_ open: Bool, covering: Bool = false) {
         if open {
             if dialogPoll == nil {
                 dialogPoll = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
@@ -1106,20 +1143,25 @@ class WebPageViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
             dialogPoll?.invalidate()
             dialogPoll = nil
         }
-        guard open != isDialogOpen else { return }
         isDialogOpen = open
-        dialogStateDidChange(open: open)
+        let covers = open && covering
+        guard covers != isCoveringDialogOpen else { return }
+        isCoveringDialogOpen = covers
+        dialogStateDidChange(open: covers)
     }
 
     private func pollDialog() {
         guard let web = webViewStorage, hibernation == nil else { setDialogOpen(false); return }
-        web.evaluateJavaScript("!!document.querySelector('[role=\"dialog\"]')") { [weak self] result, _ in
+        let script = "window.__instagram&&window.__instagram.dialogState?window.__instagram.dialogState():(document.querySelector('[role=\"dialog\"]')?2:0)"
+        web.evaluateJavaScript(script) { [weak self] result, _ in
             MainActor.assumeIsolated {
-                guard let self, self.isDialogOpen, result as? Bool != true else { return }
-                self.setDialogOpen(false)
+                guard let self, self.isDialogOpen else { return }
+                let state = (result as? NSNumber)?.intValue ?? 0
+                self.setDialogOpen(state > 0, covering: state > 1)
             }
         }
     }
+
     /// Messages only some pages use (Home: stories slot).
     func pageMessage(_ message: BridgeMessage) {}
 

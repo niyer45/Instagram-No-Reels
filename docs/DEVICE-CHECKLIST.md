@@ -318,8 +318,27 @@ Plausible risks found in review that only a device can settle.
 - [ ] Profile grids with Reels (most profiles): the reflowed grid is three full-width columns of 3:4 tiles with 1 px gaps, no tiny or stretched tiles, and the Posts/Tagged strip and "load more" below it span the full width (NativeSkin.css switches such grids to a CSS grid with `display: contents` rows).
 - [ ] The left-edge swipe still goes back every time, also when it starts on a carousel or the highlights row of a pushed page and on a thread with the keyboard up. (53e5669 removed the rule that made the web view's pans wait for the edge swipe; if the edge swipe is unreliable, restore `gestureRecognizer === interactivePopGestureRecognizer` in `shouldBeRequiredToFailBy`.)
 - [ ] Horizontal gestures that Instagram drives in script on pushed pages (a post carousel if it is not a scroll view, a swipe on a DM message, any slider) are not taken over by the full-width back swipe.
-- [ ] Home's header (wordmark and heart) never disappears while no dialog is visible, including right after launch and after closing the share sheet. Bridge.js reports any new `[role="dialog"]`, even a hidden one, and the poll keeps the header hidden while any `[role="dialog"]` is in the document.
+- [ ] Home's header (wordmark and heart) never disappears while no dialog is visible, including right after launch and after closing the share sheet. Bridge.js reports any new `[role="dialog"]`; since the evening round the header hides only while a covering dialog (`dialogState()` = 2) is open.
 - [ ] No page shows dark text on the black background (the palette block paints `html`/`body` black whenever the system scheme is dark, even if Instagram itself renders its light theme).
 - [ ] Long-pressing a message in a thread still opens Instagram's own message actions (react, reply, unsend) and does not only start a text selection.
 - [ ] Tabs never reset to their roots on their own while signed in (every signed-out signal now rebuilds tabs that have pushed pages).
 - [ ] Known, not new: "Forgot password?" from Change password is a login-kind page, so its `ready` still marks the session signed out and clears the message-notification baseline (the item under "Sign-in and session" expects otherwise). Note whether Back to Settings then behaves normally.
+
+### Signed-in simulator round (2026-12-15, evening)
+
+Fixed after the first signed-in simulator run (DOM-NOTES rows marked "seen on the simulator, 2026-12-15"). Most were
+confirmed there by screenshot; re-check on a device.
+
+- [ ] Comment icon on a Home post: Comments pushes; after Back and a tab switch the Home root is still the feed (not the comments page under the native header). Same for an inbox row → thread → Back: the inbox root is the inbox.
+- [ ] Repeat the comment tap / thread tap quickly twice, and tap the same row again right after Back: one push each time, no loop, no stuck root.
+- [ ] Profiles with Reels in the grid: three columns of 3:4 tiles with 1 px gaps, no holes; scrolling loads more rows into the same grid.
+- [ ] Your own Profile tab shows no web bar (gear, "username ⌄", Threads) under the native header; the native chevron still opens the account switcher.
+- [ ] Profiles show no username line above the counts; another profile's "…" still opens its menu.
+- [ ] Comments page: "Add a comment…" sits on the tab bar with the keyboard down and on the keyboard with it up; the comment list fills the space above.
+- [ ] Threads (short and long) and New message: the composer sits at the bottom edge (above the home indicator) with the keyboard down, on the keyboard with it up.
+- [ ] No round "‹ ›" arrow buttons over feed or thread carousels or the inbox notes row; swiping still pages them.
+- [ ] A post's "…" menu on Home: the native Home header stays; the share sheet (or any dialog reaching the top) still hides it until closed.
+- [ ] Notifications: no blue bar under "Follow requests" (or under any row after returning to the page).
+- [ ] Search results: usernames are white (dark) / black (light) and bold, not link blue.
+- [ ] Signed out: no native tab bar on Instagram's landing or login page; "Log in" shows a spinner until the form appears; after signing in the tab bar is back in every tab.
+- [ ] Home pull-to-refresh: one Stories row at every moment of the settle (record it); the new tray appears under the landed snapshot as it fades.

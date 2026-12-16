@@ -327,7 +327,12 @@ final class HomePageViewController: WebPageViewController, StoriesTrayHostDelega
 
     override func refreshSettle() {
         setCollapse(0)
-        // Under the sliding snapshot; where the snapshot fades the live tray is at the same place.
+        // The live tray stays hidden while the snapshot (old tray and old feed) slides up: the live tray is already at
+        // its final place under the header, so showing it now put a second stories row above the sliding snapshot for
+        // the whole slide (owner's screen recording, 2026-12-15). It shows when the snapshot has landed on it.
+    }
+
+    override func refreshSettleDidLand() {
         UIView.performWithoutAnimation { tray.alpha = 1 }
     }
 

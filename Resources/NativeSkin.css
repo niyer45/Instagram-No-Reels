@@ -24,6 +24,10 @@ input, textarea, select, [contenteditable], [contenteditable] * {
   user-select: text;
 }
 img, svg, video { -webkit-user-drag: none; }
+/* Focus rings on links and buttons: Instagram focuses the first link of a new page, and its links draw
+   `outline: var(--focus-ring-outline-link)` whatever the state (seen 2026-12-15 on Notifications: a 2 px blue `outline: auto`
+   bar under the focused "Follow requests" row). Native rows and buttons have no focus ring; text fields keep theirs. */
+:is(a, button, [role="button"], [role="link"], [role="tab"], [role="menuitem"]) { outline: none !important; }
 /* Message and comment text can be selected and copied (Instagram renders message and comment text in dir="auto" nodes). */
 html[data-native-page="thread"] [dir="auto"],
 html[data-native-page="comments"] [dir="auto"],
@@ -51,6 +55,17 @@ html[data-native-chrome="hidden"] [data-native-top-bar-action] { pointer-events:
    strip (Bridge.js markHeaderSpacers). Home's reservation for the native header is the body padding below. */
 [data-native-hidden="header"] + [data-native-header-spacer] { padding-top: 0 !important; }
 [data-native-hidden="following-bar"] + [data-native-header-spacer] { padding-top: 0 !important; }
+/* Instagram sizes full-height pages from its own bar heights (seen on the comments page: the comment list and composer
+   column is `calc(100vh - var(--mobile-nav-height) - var(--revamp-nav-bottom-toolbar-height))`, 95 px short, and a
+   45 px tab-bar reservation below it). Once the web top bar is hidden whole (marked `header`; never with a partial or kept
+   bar, whose own height is `calc(var(--mobile-nav-height) - 1px)`, and never before the bar is found, since zeroing first
+   would collapse it below the bar-size test), the bars take no space: the variables are zeroed on every element that defines them, so the composer ends at the web view's bottom edge,
+   which native puts on the tab bar or the keyboard. */
+html[data-native-chrome="hidden"]:is([data-native-page="comments"], [data-native-page="thread"]):has([data-native-hidden="header"]):not(:has([data-native-top-bar])),
+html[data-native-chrome="hidden"]:is([data-native-page="comments"], [data-native-page="thread"]):has([data-native-hidden="header"]):not(:has([data-native-top-bar])) :is(body, .__fb-dark-mode, .__fb-light-mode) {
+  --mobile-nav-height: 0px !important;
+  --revamp-nav-bottom-toolbar-height: 0px !important;
+}
 
 /* App-store prompts ("Get the app" badges) on the sign-in pages only: App Store links in bios and messages stay. */
 html[data-native-page="login"] :is(a[href*="apps.apple.com"], a[href*="itunes.apple.com"], a[href^="itms-apps:"]),
@@ -290,9 +305,10 @@ html[data-native-search-active="yes"] [data-native-search-cancel] {
 html[data-native-page="search"] [data-native-search-result]:active,
 html[data-native-page="activity"] [data-native-activity-row]:active,
 html[data-native-page="inbox"] a[href*="/direct/t/"]:active { background-color: var(--native-pressed) !important; }
+/* The result row is a link, which Instagram colours link-blue (seen 2026-12-15): the username takes the primary text colour. */
 [data-native-search-username] {
   font: 600 14px/18px -apple-system, BlinkMacSystemFont, system-ui, sans-serif !important;
-  color: inherit !important;
+  color: var(--native-text) !important;
 }
 [data-native-search-secondary] {
   font: 400 14px/18px -apple-system, BlinkMacSystemFont, system-ui, sans-serif !important;
@@ -360,6 +376,8 @@ html[data-native-page="profile"] [data-native-profile-button]:active { opacity: 
    bio, equal-width 32 px buttons, Posts/Tagged strip with Instagram's icons (Reels tab hidden),
    and a 3-column grid of 3:4 portrait tiles with 1 px gaps, like current native Instagram. */
 [data-native-profile-avatar] { flex-shrink: 0 !important; }
+/* The username (and verified badge) above the counts repeats the native header title (Bridge.js); a "…" beside it stays. */
+html[data-native-chrome="hidden"][data-native-page="profile"] [data-native-profile-title] { display: none !important; }
 [data-native-profile-avatar] img { border-radius: 50% !important; }
 html[data-native-page="profile"] [data-native-profile-header] h1,
 html[data-native-page="profile"] [data-native-profile-header] h2 {
@@ -414,23 +432,27 @@ html[data-native-page="profile"] [data-native-profile-button-row] > * { flex: 1 
 [data-native-grid-tile] { border-radius: 0 !important; }
 [data-native-grid-ratio] { padding-bottom: 133.333% !important; height: 0 !important; }
 [data-native-grid-tile] img { object-fit: cover !important; border-radius: 0 !important; }
-/* A Reel tile (hidden by FeedFilter: a /reel/ link or data-instagram-reel-tile) takes its cell with it, and a grid holding one
-   reflows as a 3-column CSS grid (rows become display: contents; no node is moved), so no hole is left. */
-html[data-native-page="profile"] [data-native-grid-cell]:has([data-instagram-reel-tile], a[href*="/reel/"]) { display: none !important; }
-html[data-native-page="profile"] [data-native-grid]:has([data-native-grid-cell] :is([data-instagram-reel-tile], a[href*="/reel/"])) {
+/* A Reel tile (a /reel/ link or data-instagram-reel-tile) takes its cell with it, and a grid holding one reflows as a
+   3-column CSS grid (rows become display: contents; no node is moved), so no hole is left. Bridge.js marks the cell
+   (`data-native-grid-cell="reel"`) and the grid (`data-native-grid="reels"`): a :has() rule on the grid container was not
+   restyled by WebKit (seen 2026-12-15: one full-width column). */
+html[data-native-page="profile"] [data-native-grid-cell="reel"] { display: none !important; }
+html[data-native-page="profile"] [data-native-grid="reels"] {
   display: grid !important;
   grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
   gap: 1px !important;
 }
-html[data-native-page="profile"] [data-native-grid]:has([data-native-grid-cell] :is([data-instagram-reel-tile], a[href*="/reel/"])) > [data-native-grid-row] { display: contents !important; }
-html[data-native-page="profile"] [data-native-grid]:has([data-native-grid-cell] :is([data-instagram-reel-tile], a[href*="/reel/"])) > :not([data-native-grid-row]) { grid-column: 1 / -1 !important; }
+html[data-native-page="profile"] [data-native-grid="reels"] > [data-native-grid-row] { display: contents !important; }
+html[data-native-page="profile"] [data-native-grid="reels"] > [data-native-grid-row] > [data-native-grid-cell] { width: auto !important; min-width: 0 !important; }
+html[data-native-page="profile"] [data-native-grid="reels"] > :not([data-native-grid-row]) { grid-column: 1 / -1 !important; }
 /* A suppressed app-install dialog may have locked page scrolling. Only while that hidden dialog is still in the page and no
    other dialog is open: Instagram's own sheets keep their scroll lock. */
 html[data-native-app-dialog]:has([data-native-hidden="app-dialog"]):not(:has([role="dialog"]:not([data-native-hidden="app-dialog"] [role="dialog"]))) body { overflow: auto !important; }
 
 /* === Dialogs === */
-/* Home only: the native header covers the top of the web view, so a fixed dialog starts below it (its Close stays reachable). */
-html[data-native-chrome="hidden"][data-following-mode="feed"] [role="dialog"] {
+/* Home only: the native header covers the top of the web view, so a covering dialog (one that reached the top or fills the
+   view; Bridge.js dialogState marks it) starts below it (its Close stays reachable). A popover menu stays under its button. */
+html[data-native-chrome="hidden"][data-following-mode="feed"] [role="dialog"][data-native-dialog="cover"] {
   margin-top: var(--native-header-height) !important;
   max-height: calc(100% - var(--native-header-height)) !important;
 }

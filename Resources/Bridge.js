@@ -248,13 +248,15 @@ window.__instagram=Object.freeze({
  post,
  /** Reports a dropped navigation for the DEBUG `nav-blocked` capture (FeedFilter calls it too). */
  blocked(url,decision){reportBlocked(url,decision);},
+ /** Open dialogs: 0 none, 1 open, 2 covering (native polls it while a dialog is open; see dialogState below). */
+ dialogState(){try{return role==='page'?dialogState():0;}catch(_){return 0;}},
  get currentPolicy(){return policy;}
 });
 applyLayout();armRefreshFailsafe();
 
 // Routes: report every document and history change; hand page changes to native.
 let lastRoute='',webTitle='';
-function postRoute(){const title=(webTitle||String(document.title||'').replace(/(^|\s*[•|]\s*)Instagram.*$/,'')).trim().slice(0,80);
+function postRoute(){if(reverting)return;const title=(webTitle||String(document.title||'').replace(/(^|\s*[•|]\s*)Instagram.*$/,'')).trim().slice(0,80);
  const key=location.pathname+'\n'+location.search+'\n'+title;if(key===lastRoute)return;lastRoute=key;post('route',{path:location.pathname,search:location.search,title});}
 // DEBUG `nav-blocked` capture trigger only (native ignores it in release): a navigation was dropped on a Home or post page.
 // Sends the link's shape (route words kept; handles, codes, ids and query values replaced) and an enumerated decision, never the URL.
@@ -313,13 +315,40 @@ function restoreAfterCancel(){
  frame(()=>frame(()=>{if(sameSignature(baseline,routeSignature()))return;let event;
   try{event=new PopStateEvent('popstate',{state});}catch(_){try{event=new Event('popstate');}catch(_){return;}}
   try{window.dispatchEvent(event);}catch(_){}}));}
+// A script push (pushState) that native performs is not cancelled on pages: Instagram's router has already moved its own
+// state to the target when it calls pushState, and it ignores a popstate for a location it never left (seen on the
+// simulator, 2026-12-15: the Home root rendered the comments page in place 150 ms after the cancel and the restore
+// popstate changed nothing). So the entry is pushed for real and taken back at once with history.back(): the router
+// gets a genuine back traversal to its own previous entry and renders this page again. Route reports, the web title and
+// chrome scans are held while the entry is being taken back (`reverting`), so native never sees the target route.
+// replaceState (no entry to go back to), the tray, and pages without history.back keep the cancel + restore path.
+// At most REVERT_LIMIT take-backs in 2 s (a router that pushes again after every back would otherwise loop); past it the
+// push is cancelled as before.
+const REVERT_TIMEOUT_MS=3000,REVERT_LIMIT=3,nativeHistory={pushState:history.pushState,replaceState:history.replaceState};
+let reverting=null,revertTimes=[];
+function endRevert(){if(!reverting)return;clearTimeout(reverting.timer);reverting=null;afterRouteChange();onMutation();}
+function revertPush(args){
+ const t=now();revertTimes=revertTimes.filter(x=>t-x<2000);
+ if(role!=='page'||typeof history.back!=='function'||revertTimes.length>=REVERT_LIMIT)return false;
+ revertTimes.push(t);
+ try{
+  // A second push before the first was taken back replaces the pending entry, so one back still returns here.
+  if(reverting){nativeHistory.replaceState.apply(history,args);return true;}
+  const origin=location.href;nativeHistory.pushState.apply(history,args);
+  if(location.href===origin)return true;
+  reverting={origin,timer:setTimeout(endRevert,REVERT_TIMEOUT_MS)};
+ }catch(_){return false;}
+ setTimeout(()=>{if(reverting&&location.href!==reverting.origin){try{history.back();}catch(_){endRevert();}}else endRevert();},0);
+ return true;}
 for(const name of ['pushState','replaceState']){const original=history[name];history[name]=function(...args){
  if(args[2]!=null&&intercept(args[2])){
+  const native=decide(location.href,args[2],role)==='native';
   // A native push started from a control in a dialog (a menu button that routes in script): close that dialog too.
-  if(touchDialog&&now()-touchAt<2000&&decide(location.href,args[2],role)==='native'){closeDialogSoon(touchDialog);touchDialog=null;}
+  if(touchDialog&&now()-touchAt<2000&&native){closeDialogSoon(touchDialog);touchDialog=null;}
+  if(name==='pushState'&&native&&revertPush(args))return;
   restoreAfterCancel();return;}
  const result=original.apply(this,args);afterRouteChange();return result;};}
-window.addEventListener('popstate',afterRouteChange);
+window.addEventListener('popstate',()=>{if(reverting){if(location.href===reverting.origin)endRevert();return;}afterRouteChange();});
 // A new touch is a new intent: the same page tapped again (after a back swipe, say) is never taken for Instagram's repeated
 // push. Duplicate taps are dropped natively (Router: same page on top, or a push in flight).
 for(const type of ['pointerdown','touchstart'])window.addEventListener(type,event=>{touchSignature=routeSignature();touchAt=now();touchDialog=outerDialog(event&&event.target);lastNavURL='';},{capture:true,passive:true});
@@ -526,6 +555,10 @@ function topBarPlan(bar,kind){
  const controls=all.filter(c=>!all.some(o=>o!==c&&o.contains(c)));
  const back=controls.filter(isBackControl),actions=controls.filter(c=>!back.includes(c)&&!isTitleControl(c));
  if(!actions.length)return {mode:'hide'};
+ // The own-profile bar (settings/options, the username switcher, Threads, New post) has no back control: native's Profile
+ // header replaces all of it (its chevron calls the switcher). Seen on the simulator, 2026-12-15: it was planned `kept`
+ // and showed under the native header. Another profile's bar has a back control and stays partial (its "…" action).
+ if(kind==='profile'&&!back.length&&Array.from(bar.querySelectorAll('svg[aria-label]')).some(svg=>TAB_TOP_BAR_SEED.test(svg.getAttribute('aria-label')||'')))return {mode:'hide'};
  // Controls are outermost, so an action never wraps the back control or the heading (those are back / title controls).
  if(!back.length||actions.length>TOP_BAR_MAX_ACTIONS)return {mode:'kept'};
  const hidden=[];
@@ -747,13 +780,43 @@ function scanStoriesRow(){
 // (share sheet, story composer, menus). At most one message per 2 s; a dialog skipped by the throttle is picked up by a later scan.
 const DIALOG_THROTTLE_MS=2000;
 let lastDialogPost=-Infinity;const seenDialogs=new WeakSet();
+/** Open dialogs for native (0 none, 1 open, 2 open and covering the top of the web view or filling it). Each rendered
+    dialog is classified once, before any skin rule moves it, as `data-native-dialog="cover"` (its top reaches the native
+    header's height, or it is at least 90 % of the viewport tall: sheets, full-screen dialogs) or `"popover"` (a post's
+    "…" menu under its button). Home's skin moves only covering dialogs below its header, and Home hides its header only
+    for them (seen 2026-12-15: the "…" popover sat 44 px below its button and the header disappeared). */
+function dialogState(){
+ let state=0;const top=Number(layout.headerHeight)||0,height=window.innerHeight||0;
+ for(const dialog of document.querySelectorAll('[role="dialog"]')){
+  if(dialog.closest('[data-native-hidden]'))continue;
+  let kind=dialog.getAttribute('data-native-dialog');
+  if(!kind){const r=dialog.getBoundingClientRect();if(!(r.width>0&&r.height>0)){state=Math.max(state,1);continue;}
+   kind=r.top<top+1||r.height>=height*0.9?'cover':'popover';dialog.setAttribute('data-native-dialog',kind);}
+  state=Math.max(state,kind==='cover'?2:1);
+ }
+ return state;
+}
 function scanDialogs(){
  if(role!=='page')return;
  const kind=classify(location.pathname).kind;if(kind!=='home'&&kind!=='post')return;
+ if(document.querySelector('[role="dialog"]:not([data-native-dialog])'))dialogState();
  for(const dialog of document.querySelectorAll('[role="dialog"]')){
   if(seenDialogs.has(dialog))continue;
   const t=now();if(t-lastDialogPost<DIALOG_THROTTLE_MS)return;
   seenDialogs.add(dialog);lastDialogPost=t;post('dialogOpen');return;
+ }
+}
+// Desktop-style round arrow buttons over carousels (feed and thread posts) and the inbox notes row. Swiping already
+// pages them, as in the native app. Seen 2026-12-15: `button[aria-label="Next"]` (and "Go back" for the previous item),
+// position absolute, icon only, inside the scroller's wrapper. A labelled control with text ("Next" in a composer bar), a
+// non-absolute one, or one in a top bar or dialog is never matched.
+const ARROW_SEL='button[aria-label="Next"],button[aria-label="Go back"],button[aria-label="Previous"],[role="button"][aria-label="Next"],[role="button"][aria-label="Go back"],[role="button"][aria-label="Previous"]';
+function scanCarouselArrows(){
+ if(!layout.hideChrome||typeof getComputedStyle!=='function')return;
+ for(const control of document.querySelectorAll(ARROW_SEL)){
+  if(control.hasAttribute('data-native-hidden')||tabText(control)||control.closest(TOP_BAR_MARKED+',[role="dialog"],[aria-modal="true"]'))continue;
+  if(getComputedStyle(control).position!=='absolute')continue;
+  control.setAttribute('data-native-hidden','carousel-arrow');
  }
 }
 let lastAvatar='';
@@ -776,6 +839,7 @@ function scanChrome(){
   scanFollowingBar();
  }else for(const bar of document.querySelectorAll('[data-native-top-bar]'))clearTopBar(bar); // web chrome shown: no partial/kept marks stay behind
  scanBanners();
+ if(!FLOW_KINDS.has(kind))scanCarouselArrows();
  scanStoriesRow();
  scanDialogs();
 }
@@ -1033,12 +1097,15 @@ function tabMarkButtonRow(scope){
 }
 // Profile (own and other profiles alike, by page kind): header, buttons, counts, tab strip without Reels, grid.
 let tabSwitcher=null;
+// Another profile's picture is "<name>'s profile picture"; the own profile's is "Change profile photo" (seen 2026-12-15:
+// the own-profile header was never marked, so its avatar, counts and buttons kept Instagram's style).
+const PROFILE_PICTURE='img[alt*="profile picture" i],img[alt*="profile photo" i]';
 function tabScanProfile(){
  let header=null;
- for(const candidate of document.querySelectorAll('header'))if(candidate.querySelector('img[alt*="profile picture" i]')&&candidate.querySelector('h1,h2')){header=candidate;break;}
+ for(const candidate of document.querySelectorAll('header'))if(candidate.querySelector(PROFILE_PICTURE)&&candidate.querySelector('h1,h2')){header=candidate;break;}
  if(header){
   tabSet(header,'data-native-profile-header');
-  const img=header.querySelector('img[alt*="profile picture" i]');const avatar=tabAvatarBlock(img,header);
+  const img=header.querySelector(PROFILE_PICTURE);const avatar=tabAvatarBlock(img,header);
   if(avatar){tabSet(avatar,'data-native-profile-avatar');tabZoom(avatar,img,90);}
   const scope=header.parentElement||header;
   for(const control of scope.querySelectorAll('button,a,[role="button"]')){const text=tabText(control);
@@ -1050,6 +1117,19 @@ function tabScanProfile(){
    if(!TAB_COUNT.test(tabText(node)))continue;
    if(Array.from(node.children||[]).some(child=>TAB_COUNT.test(tabText(child))))continue;
    tabSet(node,'data-native-profile-count');}
+  // The username row above the counts repeats the native header's title (with the verified badge): the name block is
+  // hidden; a control in the same row (another profile's "…" Options button) stays where it is. The climb from the
+  // heading stops below any ancestor that also holds a control, a picture or the counts (marked above, or text that
+  // reads like them), so only the name and its badge go. A row left with nothing else is hidden too.
+  const name=header.querySelector('h2')||header.querySelector('h1');
+  if(name&&!name.closest('[data-native-profile-avatar]')){
+   const link=name.closest('a');let block=link&&header.contains(link)?link:name;
+   const stops=parent=>parent===header||!!parent.querySelector('button,[role="button"],img,[data-native-profile-count]')||/\b(posts?|followers?|following)\b/i.test(tabText(parent));
+   while(block.parentElement&&!stops(block.parentElement))block=block.parentElement;
+   // Re-planned on every scan: a mark set before the counts rendered may have climbed too far.
+   for(const old of header.querySelectorAll('[data-native-profile-title]'))if(old!==block)old.removeAttribute('data-native-profile-title');
+   tabSet(block,'data-native-profile-title');
+  }
  }
  for(const list of document.querySelectorAll('[role="tablist"]')){
   const tabs=Array.from(list.querySelectorAll('a,[role="tab"]'));if(tabs.length<2||tabs.length>6)continue;
@@ -1072,6 +1152,16 @@ function tabScanProfile(){
    if(css&&/%$|[1-9]/.test(css.paddingBottom||'')&&parseFloat(css.height)===0){tabSet(box,'data-native-grid-ratio');break;}
    if(/padding-bottom:\s*[\d.]+%/.test(box.getAttribute('style')||'')){tabSet(box,'data-native-grid-ratio');break;}}
  }
+ // Reel cells are hidden and a grid holding one reflows as a 3-column CSS grid (NativeSkin.css). Marked here rather than
+ // matched with :has() in the skin: on the simulator (2026-12-15) WebKit applied the :has() rules to the rows and cells
+ // but never restyled the grid container itself, which kept Instagram's inline `display: flex; flex-direction: column`,
+ // so every tile took the full width. Re-checked on every scan (FeedFilter marks Reel tiles after the grid renders).
+ for(const cell of document.querySelectorAll('[data-native-grid-cell]')){
+  const reel=!!cell.querySelector('[data-instagram-reel-tile],a[href*="/reel/"]');
+  if(reel)tabSet(cell,'data-native-grid-cell','reel');else if(cell.getAttribute('data-native-grid-cell')==='reel')tabSet(cell,'data-native-grid-cell','');}
+ for(const grid of document.querySelectorAll('[data-native-grid]')){
+  if(grid.querySelector('[data-native-grid-cell="reel"]'))tabSet(grid,'data-native-grid','reels');
+  else if(grid.getAttribute('data-native-grid')==='reels')tabSet(grid,'data-native-grid','');}
 }
 /** Own-profile web top bar (settings, New post, username switcher): hidden like other web headers; remembers the switcher. */
 function tabScanProfileTopBar(){
@@ -1082,7 +1172,7 @@ function tabScanProfileTopBar(){
   if(seed.closest('[data-native-profile-header],[role="dialog"],main header,[data-native-top-bar]'))continue;
   let best=null,node=seed.parentElement;
   for(let depth=0;node&&depth<8&&node!==document.body;depth++,node=node.parentElement){
-   if(node.querySelector('main,article,input,[role="tablist"],img[alt*="profile picture" i],[data-native-profile-header],[data-native-top-bar]'))break;
+   if(node.querySelector('main,article,input,[role="tablist"],'+PROFILE_PICTURE+',[data-native-profile-header],[data-native-top-bar]'))break;
    const r=tabRect(node);if(r.top<=2&&r.width>=width*0.9&&r.height>=30&&r.height<=90)best=node;
   }
   if(best){tabSet(best,'data-native-hidden','header');break;}
@@ -1206,7 +1296,7 @@ function onMutation(){
  if(role==='tray'){scanTray();return;}
  if(followingBar&&layout.hideChrome&&(!followingBar.isConnected||followingBar.getAttribute('data-native-hidden')!=='following-bar')&&isHome()){followingBar=null;findFollowingBar();}
  queueFrame();
- if(!chromeQueued){chromeQueued=true;const run=()=>{chromeQueued=false;applyLayout();scanChrome();scanTabs();markHeaderSpacers();requestTheme();postRoute();};
+ if(!chromeQueued){chromeQueued=true;const run=()=>{chromeQueued=false;if(reverting)return;applyLayout();scanChrome();scanTabs();markHeaderSpacers();requestTheme();postRoute();};
   if(typeof requestAnimationFrame==='function')requestAnimationFrame(run);else setTimeout(run,16);}
 }
 new MutationObserver(onMutation).observe(document,{childList:true,subtree:true});

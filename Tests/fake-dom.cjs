@@ -72,6 +72,7 @@ function bridgePage(source,pathname,build,{search='',headerHeight=0,scrollY=0,ma
  class KeyboardEvent extends Event{}
  class PopStateEvent extends Event{}
  const context={window,document,location,history,URL,WeakSet,Event,KeyboardEvent,PopStateEvent,
+  clearTimeout:()=>{},
   setTimeout:(f,ms)=>{if(manual){timers.push({at:clock.t+(ms||0),f});return timers.length;}f();return 0;},requestAnimationFrame:f=>frames.push(f),performance:{now:()=>clock.t},
   getComputedStyle:n=>({display:n.css.display||'block',visibility:n.css.visibility||'visible',opacity:'1',position:n.css.position||'static',backgroundColor:n.css.backgroundColor||'rgba(0, 0, 0, 0)',pointerEvents:'auto',paddingBottom:'0px',paddingTop:n.css.paddingTop||'0px',height:'auto',fontWeight:'400',getPropertyValue:k=>(n.css.vars||{})[k]||''}),
   MutationObserver:class{constructor(f){(listeners.mutations=listeners.mutations||[]).push(f);}observe(){}}};

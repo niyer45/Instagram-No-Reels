@@ -51,6 +51,9 @@ final class RootTabBarController: UIViewController {
         view.addSubview(tabBar)
         environment.theme.changes.sink { [weak self] in self?.applyTheme() }.store(in: &cancellables)
         environment.account.$avatar.sink { [weak self] image in self?.tabBar.setAvatar(image) }.store(in: &cancellables)
+        // Signed out, the tab bar goes: Instagram's logged-out landing and login pages are the whole app then. Use the
+        // emitted value (@Published fires before the store's property changes).
+        environment.account.$session.sink { [weak self] session in self?.setTabBarSuppressed(session == .signedOut) }.store(in: &cancellables)
         show(.home)
         #if DEBUG
         if let tab = DebugLaunchOptions.tab { show(tab) }
@@ -85,6 +88,20 @@ final class RootTabBarController: UIViewController {
         view.window?.overrideUserInterfaceStyle = environment.theme.interfaceStyle
     }
 
+    // MARK: Tab bar while signed out
+
+    /// True while the session is known signed out: the tab bar is hidden and takes no space in any tab.
+    private(set) var tabBarSuppressed = false
+
+    private func setTabBarSuppressed(_ suppressed: Bool) {
+        guard suppressed != tabBarSuppressed else { return }
+        tabBarSuppressed = suppressed
+        for navigation in navigations.values {
+            navigation.additionalSafeAreaInsets.bottom = suppressed ? 0 : InstagramTabBar.height
+        }
+        navigations[selectedTab]?.updateTabBarVisibility()
+    }
+
     // MARK: Selection
 
     private func tapped(_ tab: TabItem) {
@@ -109,7 +126,7 @@ final class RootTabBarController: UIViewController {
         }
         if next.parent !== self {
             addChild(next)
-            next.additionalSafeAreaInsets.bottom = InstagramTabBar.height
+            next.additionalSafeAreaInsets.bottom = tabBarSuppressed ? 0 : InstagramTabBar.height
             next.view.frame = view.bounds
             view.insertSubview(next.view, belowSubview: tabBar)
             next.didMove(toParent: self)

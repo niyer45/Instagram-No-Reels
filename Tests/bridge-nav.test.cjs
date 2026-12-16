@@ -95,3 +95,40 @@ test('an SVG link (href is an SVGAnimatedString) navigates to its href attribute
  const p=page('/p/ABC/',withMain((body,api)=>{api.link=h('a',{href:'/bob/'});api.link.href={baseVal:'/bob/',animVal:'/bob/'};body.appendChild(api.link);}));
  assert.equal(p.click(p.link),1);assert.deepEqual(urls(p),['https://www.instagram.com/bob/']);
 });
+
+// --- Script pushes taken back (2026-12-15 simulator round) ---
+/** Gives the fake history a real entry stack and a back() that restores the previous entry and fires popstate. */
+function withBack(p){
+ const entries=[{path:p.location.pathname,search:p.location.search,state:p.history.state}];
+ const push=p.history.pushState,replace=p.history.replaceState;p.backs=0;
+ // Bridge.js captured the original functions at load; record entries by watching location after each call instead.
+ p.record=()=>{const top={path:p.location.pathname,search:p.location.search,state:p.history.state};const last=entries[entries.length-1];if(last.path!==top.path||last.search!==top.search)entries.push(top);};
+ p.history.back=()=>{p.backs++;if(entries.length<2)return;entries.pop();const e=entries[entries.length-1];p.location.pathname=e.path;p.location.search=e.search;p.history.state=e.state;p.window.dispatchEvent({type:'popstate',isTrusted:true,state:e.state});};
+ return {entries,push,replace};
+}
+test('a script push that native performs is pushed for real and taken back, so the router renders this page again',()=>{
+ const p=page('/',withMain(),{search:'?variant=following',manual:true});withBack(p);
+ const routes=()=>p.of('route').map(m=>m.path);const before=routes().length;
+ p.touch(p.main);p.history.pushState({key:'b'},'','/p/XYZ/comments/');p.record();
+ assert.deepEqual(urls(p),['https://www.instagram.com/p/XYZ/comments/']);
+ assert.equal(p.location.pathname,'/p/XYZ/comments/','the router sees its own push');
+ p.scan();assert.equal(routes().length,before,'no route report for the target while it is taken back');
+ p.runTimers(0);
+ assert.equal(p.backs,1);assert.equal(p.location.pathname,'/');assert.equal(p.location.search,'?variant=following');
+ assert.equal(p.dispatched.filter(e=>e.type==='popstate'&&!e.isTrusted).length,0,'no synthetic popstate');
+ p.scan();assert.ok(routes().every(path=>path==='/'),'native only ever hears this page');
+});
+test('a second script push before the take-back replaces the pending entry; one back returns here',()=>{
+ const p=page('/direct/inbox/',withMain(),{manual:true});const h2=withBack(p);
+ p.history.pushState({},'','/direct/t/1/');p.record();
+ p.history.pushState({},'','/direct/t/2/');
+ assert.equal(h2.entries.length,2,'replaced, not pushed');h2.entries[1].path=p.location.pathname;
+ p.runTimers(0);assert.equal(p.backs,1);assert.equal(p.location.pathname,'/direct/inbox/');
+ assert.deepEqual(urls(p),['https://www.instagram.com/direct/t/1/','https://www.instagram.com/direct/t/2/']);
+});
+test('replaceState to another page is still cancelled, and a push loop falls back to cancelling',()=>{
+ const p=page('/alice/',withMain(),{manual:true});withBack(p);
+ p.history.replaceState({},'','/p/ABC/');assert.equal(p.location.pathname,'/alice/');assert.equal(p.backs,0);
+ for(let i=0;i<4;i++){p.touch(p.main);p.history.pushState({},'','/p/X'+i+'/');p.record();p.runTimers(0);}
+ assert.equal(p.backs,3,'three take-backs in two seconds, then cancel');assert.equal(p.location.pathname,'/alice/');
+});
